@@ -77,7 +77,7 @@ export function NoteEditor({
               </button>
             </div>
             <NoteOrganization key={documentId ?? 'empty'} documentId={documentId ?? ''} title={documentTitle}
-              note={note} disabled={editDisabled || saveDisabled || !documentId} onChange={onNoteChange}
+              note={note} disabled={editDisabled || saveDisabled || !documentId} showOrganize={!isNotesPage} onChange={onNoteChange}
               onResultReady={() => setIsNotesPage(true)}>
               {({ controls, result, hasResult }) => <>
             <div className="note-edit-page" hidden={isNotesPage}>

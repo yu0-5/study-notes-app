@@ -94,14 +94,18 @@ it('AI 整理自动进入笔记页，编辑页不堆叠结果；切换保留候�
   expect(screen.queryByRole('button', { name: '预览' })).toBeNull();
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'AI 整理' })); });
   expect(screen.getByRole('button', { name: '笔记', pressed: true })).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'AI 整理' })).toBeNull();
+  expect(screen.queryByRole('region', { name: '笔记整理操作' })).toBeNull();
   expect(screen.queryByRole('textbox', { name: '我的笔记' })).toBeNull();
   expect(view.container.querySelector('.note-reading-page')?.contains(screen.getByRole('heading', { name: '整理结果' }))).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  expect(screen.getByRole('button', { name: 'AI 整理' })).toBeDefined();
   expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value).toBe('摘录甲\n\n摘录乙');
   expect(screen.queryByRole('heading', { name: '整理结果' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '确认替换笔记' }));
   expect(screen.getByRole('heading', { name: '整理后的笔记' })).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'AI 整理' })).toBeNull();
   expect(screen.queryByRole('heading', { name: '整理结果' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '撤销本次整理' }));
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));

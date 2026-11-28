@@ -3,8 +3,9 @@ import { streamStudyChat } from '../services/studyChatApi';
 import { createStreamTextBuffer } from '../utils/streamTextBuffer';
 import { MarkdownPreview } from './MarkdownPreview';
 
-export function NoteOrganization({ documentId, title, note, disabled, onChange, onResultReady, children }: {
+export function NoteOrganization({ documentId, title, note, disabled, showOrganize = true, onChange, onResultReady, children }: {
   documentId: string; title: string; note: string; disabled: boolean; onChange: (content: string) => void;
+  showOrganize?: boolean;
   onResultReady?: () => void;
   children?: (view: { controls: ReactNode; result: ReactNode; hasResult: boolean }) => ReactNode;
 }) {
@@ -48,16 +49,16 @@ export function NoteOrganization({ documentId, title, note, disabled, onChange, 
     }
   }
   const stale = candidate !== null && candidate.original !== note;
-  const controls = <section className="note-organization" aria-label="AI 整理笔记">
-    <div className="note-organization-heading">
-      <button type="button" disabled={disabled || pending || !note.trim()} onClick={() => { void organize(); }}>AI 整理</button>
+  const controls = (showOrganize || pending || error || undo) ? <section className="note-organization" aria-label="笔记整理操作">
+    {(showOrganize || pending) && <div className="note-organization-heading">
+      {showOrganize && <button type="button" disabled={disabled || pending || !note.trim()} onClick={() => { void organize(); }}>AI 整理</button>}
       {pending && <button type="button" onClick={() => taskRef.current?.abort()}>停止整理</button>}
-    </div>
+    </div>}
     {pending && <p role="status">正在整理笔记，原文保留不变…</p>}
     {error && <p role="alert">{error}</p>}
     {undo && <div><button type="button" disabled={disabled || note !== undo.applied}
       onClick={() => { if (!disabled && note === undo.applied) { onChange(undo.original); setUndo(null); } }}>撤销本次整理</button></div>}
-  </section>;
+  </section> : null;
   const result = <>
     {pending && partial && <div className="organized-preview"><MarkdownPreview content={partial} /></div>}
     {candidate && <div className="organized-preview" ref={resultRef}>
