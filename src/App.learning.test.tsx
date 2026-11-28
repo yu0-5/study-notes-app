@@ -46,9 +46,11 @@ it('直接发送整个长文件及诉求，讲解留在 AI 助手，个人笔记
   expect(screen.getByRole('tab', { name: 'AI 助手' }).getAttribute('aria-selected')).toBe('true');
   expect(screen.queryByRole('textbox', { name: '编辑候选正文' })).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   const note = screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement;
   expect(note.value).toBe('用户原有笔记');
   fireEvent.change(note, { target: { value: '我理解后的重点：状态驱动界面。' } });
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '保存全部资料与笔记' }));
   expect(JSON.parse(localStorage.getItem('study-workspace-v1')!).notes.a).toBe('我理解后的重点：状态驱动界面。');
   fireEvent.click(screen.getByRole('tab', { name: 'AI 助手' }));
@@ -57,6 +59,7 @@ it('直接发送整个长文件及诉求，讲解留在 AI 助手，个人笔记
   await send();
   expect(vi.mocked(streamStudyChat).mock.calls[1][0].history).toEqual([{ question: request, answer: explanation }]);
   fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value).toBe('我理解后的重点：状态驱动界面。');
 });
 
@@ -78,6 +81,7 @@ it('失败直接显示错误并可重试，不生成个人笔记或切换标签'
   expect(streamStudyChat).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
   fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value).toBe('用户原有笔记');
 });
 

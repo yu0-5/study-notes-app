@@ -97,6 +97,7 @@ export function NoteEditor({
             </div>
               </>}
             </NoteOrganization>
+            {isNotesPage && <div className="note-page-actions">
             <div className="note-actions">
               <button
                 className="note-save"
@@ -128,6 +129,7 @@ export function NoteEditor({
                   : visibleExportResult.message}
               </p>
             )}
+            </div>}
             </div>    
       </section> 
   );

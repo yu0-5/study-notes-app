@@ -20,16 +20,22 @@ function props() {
   };
 }
 
-it('编辑与笔记页面都可导出，发起下载不会调用保存操作', () => {
+it('保存、导出及保存状态只在笔记页显示，切回编辑后隐藏', () => {
   const input = props();
   render(<NoteEditor {...input} />);
-  fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
+  expect(screen.queryByRole('button', { name: '导出 Markdown' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '保存全部资料与笔记' })).toBeNull();
+  expect(screen.queryByText('有修改尚未保存')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
-  expect(input.onExport).toHaveBeenCalledTimes(2);
+  expect(input.onExport).toHaveBeenCalledOnce();
   expect(input.onSave).not.toHaveBeenCalled();
   expect(screen.getByText('已发起下载：资料A.md')).toBeDefined();
   expect(screen.getByText('有修改尚未保存')).toBeDefined();
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  expect(screen.queryByRole('button', { name: '导出 Markdown' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '保存全部资料与笔记' })).toBeNull();
+  expect(screen.queryByText('有修改尚未保存')).toBeNull();
 });
 
 it.each([
@@ -40,6 +46,7 @@ it.each([
 ])('不可导出时禁用按钮并说明原因：%s', (reason) => {
   const input = props();
   render(<NoteEditor {...input} exportDisabledReason={reason} />);
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   const button = screen.getByRole('button', { name: '导出 Markdown' }) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
   expect(screen.getByText(reason)).toBeDefined();
@@ -50,6 +57,7 @@ it.each([
 it('没有资料 ID 时不会执行导出', () => {
   const input = props();
   render(<NoteEditor {...input} documentId={null} />);
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
   expect(input.onExport).not.toHaveBeenCalled();
 });
@@ -57,6 +65,7 @@ it('没有资料 ID 时不会执行导出', () => {
 it('导出反馈不串资料，正文改变后隐藏过期反馈', () => {
   const input = props();
   const view = render(<NoteEditor {...input} />);
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
   view.rerender(<NoteEditor {...input} documentId="b" documentTitle="资料 B" />);
   expect(screen.queryByText('已发起下载：资料A.md')).toBeNull();
@@ -68,8 +77,10 @@ it('导出失败显示错误，但保留编辑器内容', () => {
   const input = props();
   input.onExport.mockReturnValue({ ok: false, message: '导出失败，请重试' });
   render(<NoteEditor {...input} />);
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
   expect(screen.getByRole('alert').textContent).toBe('导出失败，请重试');
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value)
     .toBe(input.note);
 });

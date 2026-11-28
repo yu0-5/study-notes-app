@@ -79,6 +79,7 @@ describe('删除资料的页面联动', () => {
     const before = JSON.parse(localStorage.getItem('study-workspace-v1')!);
     expect(before.documents).toHaveLength(2);
     fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
+    fireEvent.click(screen.getByRole('button', { name: '笔记' }));
     fireEvent.click(screen.getByRole('button', { name: '保存全部资料与笔记' }));
     const after = JSON.parse(localStorage.getItem('study-workspace-v1')!);
     expect(after.documents.map((doc: { id: string }) => doc.id)).toEqual(['b']);
