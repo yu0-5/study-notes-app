@@ -1,7 +1,12 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { useState } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NoteEditor } from './NoteEditor';
 import type { NoteExportResult } from '../utils/noteExport';
+import { streamStudyChat } from '../services/studyChatApi';
+
+vi.mock('../services/studyChatApi', () => ({ streamStudyChat: vi.fn() }));
+beforeEach(() => vi.mocked(streamStudyChat).mockReset().mockResolvedValue({ model: 'm', content: '# 整理后的笔记\n\n- 重点甲\n- 重点乙' }));
 
 afterEach(cleanup);
 
@@ -15,11 +20,11 @@ function props() {
   };
 }
 
-it('编辑与预览模式都可导出，发起下载不会调用保存操作', () => {
+it('编辑与笔记页面都可导出，发起下载不会调用保存操作', () => {
   const input = props();
   render(<NoteEditor {...input} />);
   fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
-  fireEvent.click(screen.getByRole('button', { name: '预览' }));
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
   expect(input.onExport).toHaveBeenCalledTimes(2);
   expect(input.onSave).not.toHaveBeenCalled();
@@ -67,4 +72,36 @@ it('导出失败显示错误，但保留编辑器内容', () => {
   expect(screen.getByRole('alert').textContent).toBe('导出失败，请重试');
   expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value)
     .toBe(input.note);
+});
+
+function EditableNotes() {
+  const [note, setNote] = useState('摘录甲\n\n摘录乙');
+  return <NoteEditor {...props()} note={note} onNoteChange={setNote} />;
+}
+it('AI 整理自动进入笔记页，编辑页不堆叠结果；切换保留候选，确认和撤销均生效', async () => {
+  const view = render(<EditableNotes />);
+  expect(screen.queryByRole('button', { name: '预览' })).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'AI 整理' })); });
+  expect(screen.getByRole('button', { name: '笔记', pressed: true })).toBeDefined();
+  expect(screen.queryByRole('textbox', { name: '我的笔记' })).toBeNull();
+  expect(view.container.querySelector('.note-reading-page')?.contains(screen.getByRole('heading', { name: '整理结果' }))).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value).toBe('摘录甲\n\n摘录乙');
+  expect(screen.queryByRole('heading', { name: '整理结果' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
+  fireEvent.click(screen.getByRole('button', { name: '确认替换笔记' }));
+  expect(screen.getByRole('heading', { name: '整理后的笔记' })).toBeDefined();
+  expect(screen.queryByRole('heading', { name: '整理结果' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '撤销本次整理' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value).toBe('摘录甲\n\n摘录乙');
+});
+it('切回编辑新增内容后，笔记页的旧整理结果不能覆盖新内容', async () => {
+  render(<EditableNotes />);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'AI 整理' })); });
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  fireEvent.change(screen.getByRole('textbox', { name: '我的笔记' }), { target: { value: '新增内容' } });
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
+  expect(screen.getByRole('alert').textContent).toContain('笔记已更新');
+  expect((screen.getByRole('button', { name: '确认替换笔记' }) as HTMLButtonElement).disabled).toBe(true);
 });

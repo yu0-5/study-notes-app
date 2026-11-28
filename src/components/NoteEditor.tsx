@@ -36,7 +36,7 @@ export function NoteEditor({
   exportDisabledReason,
   onExport,
 }: NoteEditorProps) {
-  const [isPreview, setIsPreview] = useState(false);
+  const [isNotesPage, setIsNotesPage] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<ExportFeedback | null>(null);
   const exportHelpId = useId();
   const visibleExportResult =
@@ -61,24 +61,26 @@ export function NoteEditor({
             <div className = "note-mode-switch">
               <button
                 type="button"
-                aria-pressed={!isPreview}
+                aria-pressed={!isNotesPage}
                 onClick={() => 
-                  setIsPreview(false)}
+                  setIsNotesPage(false)}
                 >
                 编辑
               </button>
               <button
                 type="button"
-                aria-pressed={isPreview}
+                aria-pressed={isNotesPage}
                 onClick={() => 
-                  setIsPreview(true)}
+                  setIsNotesPage(true)}
                 >
-                预览
+                笔记
               </button>
             </div>
-            {isPreview ? (
-            <MarkdownPreview content={note || '暂无笔记'} />
-          ) : (
+            <NoteOrganization key={documentId ?? 'empty'} documentId={documentId ?? ''} title={documentTitle}
+              note={note} disabled={editDisabled || saveDisabled || !documentId} onChange={onNoteChange}
+              onResultReady={() => setIsNotesPage(true)}>
+              {({ controls, result, hasResult }) => <>
+            <div className="note-edit-page" hidden={isNotesPage}>
             <textarea
               className="note-editor"
               aria-label="我的笔记"
@@ -87,10 +89,14 @@ export function NoteEditor({
               disabled={editDisabled}
               onChange={(event) => onNoteChange(event.target.value)}
             />
-          )}
             <p>已输入 {note.length} 个字符</p> 
-            {documentId && <NoteOrganization key={documentId} documentId={documentId} title={documentTitle}
-              note={note} disabled={editDisabled || saveDisabled} onChange={onNoteChange} />}
+            </div>
+            {controls}
+            <div className="note-reading-page" hidden={!isNotesPage} aria-label="笔记正文">
+              {hasResult ? result : <MarkdownPreview content={note || '暂无笔记'} />}
+            </div>
+              </>}
+            </NoteOrganization>
             <div className="note-actions">
               <button
                 className="note-save"

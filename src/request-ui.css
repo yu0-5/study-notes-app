@@ -173,11 +173,14 @@ html:root {
 .note-organization { border-top: 1px solid #eee8f6; padding: 14px 0; margin: 12px 0; }
 .note-organization-heading { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .note-organization-heading span,.note-organization p { font-size: 13px; color: #8a7c98; }
-.note-organization button { border: 1px solid #d8c9f5; border-radius: 8px; padding: 8px 12px; background: #f5f0ff; color: #795ce1; cursor: pointer; margin: 4px 8px 4px 0; }
-.note-organization button:disabled { opacity: .5; cursor: default; }
+.note-organization button,.organized-preview button { border: 1px solid #d8c9f5; border-radius: 8px; padding: 8px 12px; background: #f5f0ff; color: #795ce1; cursor: pointer; margin: 4px 8px 4px 0; }
+.note-organization button:disabled,.organized-preview button:disabled { opacity: .5; cursor: default; }
 .note-organization [role=alert] { color: #b53d62; }
 .organized-preview { margin-top: 12px; padding: 14px; border: 1px solid #e6ddf5; border-radius: 12px; }
 .organized-preview .markdown-preview { min-height: 0; border: 0; padding: 0; font-size: 16px; }
+.note-edit-page[hidden],.note-reading-page[hidden] { display: none; }
+.note-reading-page > .markdown-preview { min-height: 300px; padding: 20px; font-size: 17px; line-height: 1.9; }
+.note-reading-page { margin-bottom: 16px; }
 .chat-messages:focus-visible { outline: 2px solid #c1b0f4; outline-offset: -2px; }
 @media (max-width: 1150px) {
   .right-workspace .request-composer .request-submit { padding: 8px; font-size: 13px; }

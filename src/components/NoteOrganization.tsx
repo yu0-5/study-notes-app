@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { streamStudyChat } from '../services/studyChatApi';
 import { createStreamTextBuffer } from '../utils/streamTextBuffer';
 import { MarkdownPreview } from './MarkdownPreview';
 
-export function NoteOrganization({ documentId, title, note, disabled, onChange }: {
+export function NoteOrganization({ documentId, title, note, disabled, onChange, onResultReady, children }: {
   documentId: string; title: string; note: string; disabled: boolean; onChange: (content: string) => void;
+  onResultReady?: () => void;
+  children?: (view: { controls: ReactNode; result: ReactNode; hasResult: boolean }) => ReactNode;
 }) {
   const taskRef = useRef<AbortController | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -35,7 +37,7 @@ export function NoteOrganization({ documentId, title, note, disabled, onChange }
       controller.signal, (text) => { if (!controller.signal.aborted && taskRef.current === controller) buffer.push(text); }, '/api/notes/organize/stream');
       controller.signal.throwIfAborted();
       if (taskRef.current !== controller) return;
-      buffer.finish(); setCandidate({ original, content: result.content });
+      buffer.finish(); setCandidate({ original, content: result.content }); onResultReady?.();
     } catch (failure) {
       if (taskRef.current === controller) {
         buffer.finish(); setError(controller.signal.aborted ? '已停止整理，原笔记保留不变' : failure instanceof Error ? failure.message : '整理失败，请重试');
@@ -46,13 +48,17 @@ export function NoteOrganization({ documentId, title, note, disabled, onChange }
     }
   }
   const stale = candidate !== null && candidate.original !== note;
-  return <section className="note-organization" aria-label="AI 整理笔记">
+  const controls = <section className="note-organization" aria-label="AI 整理笔记">
     <div className="note-organization-heading">
       <button type="button" disabled={disabled || pending || !note.trim()} onClick={() => { void organize(); }}>AI 整理</button>
       {pending && <button type="button" onClick={() => taskRef.current?.abort()}>停止整理</button>}
     </div>
     {pending && <p role="status">正在整理笔记，原文保留不变…</p>}
     {error && <p role="alert">{error}</p>}
+    {undo && <div><button type="button" disabled={disabled || note !== undo.applied}
+      onClick={() => { if (!disabled && note === undo.applied) { onChange(undo.original); setUndo(null); } }}>撤销本次整理</button></div>}
+  </section>;
+  const result = <>
     {pending && partial && <div className="organized-preview"><MarkdownPreview content={partial} /></div>}
     {candidate && <div className="organized-preview" ref={resultRef}>
       <h3>整理结果</h3>
@@ -64,7 +70,7 @@ export function NoteOrganization({ documentId, title, note, disabled, onChange }
       }}>确认替换笔记</button>
       <button type="button" onClick={() => { setCandidate(null); setPartial(''); }}>放弃整理结果</button>
     </div>}
-    {undo && <div><button type="button" disabled={disabled || note !== undo.applied}
-      onClick={() => { if (!disabled && note === undo.applied) { onChange(undo.original); setUndo(null); } }}>撤销本次整理</button></div>}
-  </section>;
+  </>;
+  return children ? children({ controls, result, hasResult: Boolean(candidate || (pending && partial)) })
+    : <>{controls}{result}</>;
 }

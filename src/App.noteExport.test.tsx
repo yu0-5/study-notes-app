@@ -58,7 +58,7 @@ it('切换资料后从当前来源导出，预览也使用笔记原文', () => {
   fireEvent.click(screen.getByRole('button', { name: '资料' }));
   fireEvent.click(screen.getByRole('button', { name: '资料 B' }));
   expect(screen.queryByText('已发起下载：当前笔记.md')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '预览' }));
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
   expect(downloadMarkdownNote).toHaveBeenLastCalledWith('资料 B', 'B 已保存笔记');
 });

@@ -241,6 +241,7 @@ function App() {
             }
             notesPanel={
               <NoteEditor
+                key={selectedDocument?.id ?? 'empty'}
                 documentId={selectedDocument?.id ?? null}
                 documentTitle={selectedDocument?.title ?? '未选择资料'}
                 note={note}
