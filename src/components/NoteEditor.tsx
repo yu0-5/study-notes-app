@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { MarkdownPreview} from './MarkdownPreview';
 import type { NoteExportResult } from '../utils/noteExport';
+import { NoteOrganization } from './NoteOrganization';
 
 type NoteEditorProps = {
   documentId: string | null;
@@ -81,13 +82,15 @@ export function NoteEditor({
             <textarea
               className="note-editor"
               aria-label="我的笔记"
-              placeholder="记录你对这份资料的理解、重点和疑问"
+              placeholder="读懂 AI 讲解后，用自己的话整理重要知识点、例子和疑问"
               value={note}
               disabled={editDisabled}
               onChange={(event) => onNoteChange(event.target.value)}
             />
           )}
             <p>已输入 {note.length} 个字符</p> 
+            {documentId && <NoteOrganization key={documentId} documentId={documentId} title={documentTitle}
+              note={note} disabled={editDisabled || saveDisabled} onChange={onNoteChange} />}
             <div className="note-actions">
               <button
                 className="note-save"
@@ -101,17 +104,14 @@ export function NoteEditor({
                 className="note-export"
                 type="button"
                 disabled={Boolean(exportDisabledReason) || !documentId}
-                aria-describedby={exportHelpId}
+                aria-describedby={exportDisabledReason ? exportHelpId : undefined}
                 onClick={handleExport}
               >
                 导出 Markdown
               </button>
             </div>
-            <p role="status">{saveMessage}</p>
-            <p className="note-export-hint" id={exportHelpId}>
-              {exportDisabledReason ||
-                '导出包含当前尚未保存的编辑；浏览器内的修改仍需单独保存。'}
-            </p>
+            {saveMessage && <p role="status">{saveMessage}</p>}
+            {exportDisabledReason && <p className="note-export-hint" id={exportHelpId}>{exportDisabledReason}</p>}
             {visibleExportResult && (
               <p
                 className="note-export-feedback"

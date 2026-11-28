@@ -20,6 +20,7 @@ const errorResponseSchema = z.object({
 
 export async function validateGenerationInput(
   input: GenerationInputSnapshot,
+  signal?: AbortSignal,
 ){
     const response = await fetch('/api/generation-inputs/validate', {
         method: 'POST',
@@ -28,7 +29,9 @@ export async function validateGenerationInput(
         },
        
         body: JSON.stringify(input),
-        signal:AbortSignal.timeout(15000),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
+          : AbortSignal.timeout(15000),
     });
     const body:unknown = await response.json();
 

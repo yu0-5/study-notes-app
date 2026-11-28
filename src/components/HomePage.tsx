@@ -1,83 +1,44 @@
-import { useRef } from 'react';
-import type { StudyDocument } from '../types/document';
-
+import type { DocumentImporter, StudyDocument } from '../types/document';
+import { LearningRequestComposer } from './LearningRequestComposer';
 
 type HomePageProps = {
   documents: StudyDocument[];
+  document: StudyDocument | undefined;
+  request: string;
+  onRequestChange: (value: string) => void;
   disabled: boolean;
   message: string;
-  onImport: (file: File) => void;
+  onImport: DocumentImporter;
+  onStart: () => void;
   onOpenDocument: (id: string) => void;
 };
 
 export function HomePage({
-  documents,
-  disabled,
-  message,
-  onImport,
-  onOpenDocument,
+  documents, document, request, onRequestChange, disabled, message, onImport, onStart, onOpenDocument,
 }: HomePageProps) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
   return (
     <main className="home-page">
       <div className="home-content">
         <header className="home-intro">
-          <span className="home-mark" aria-hidden="true">研</span>
           <h1>今天想学点什么？</h1>
-          <p>从一份资料开始，整理出属于自己的学习笔记。</p>
+          <p>上传资料，把你的学习诉求交给我</p>
         </header>
-
         <section className="home-upload" aria-label="导入学习资料">
-          <h2>把资料变成自己的知识</h2>
-          <p>导入资料，选择学习目标，对照原文整理 AI 草稿。</p>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".txt,.md"
-            hidden
-            disabled={disabled}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-
-              if (file) {
-                onImport(file);
-              }
-            }}
-          />
-
-          <button
-            className="home-import"
-            type="button"
-            disabled={disabled}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            ＋ 导入学习资料
-          </button>
-
-          <p className="home-hint">
-            支持 TXT、Markdown，单个文件不超过 1 MiB
-          </p>
-          <p role="status">{message}</p>
+          <LearningRequestComposer home value={request} onChange={onRequestChange}
+            disabled={disabled} onImport={onImport} onSubmit={onStart}
+            submitDisabled={!document || !request.trim()} attachmentTitle={document?.title} actionLabel="开始研读" />
+          {message && <p role="status" className="home-feedback">{message}</p>}
         </section>
-
         <section className="home-library" aria-label="已有资料">
-          <h2>继续学习</h2>
-
-          {documents.length === 0 ? (
-            <p>还没有资料，从上方导入第一份吧。</p>
-          ) : (
+          <div className="home-library-heading"><h2>最近资料</h2><span>{documents.length} 份资料</span></div>
+          {documents.length === 0 ? <p className="home-empty">还没有资料，点击 ＋ 上传第一份学习材料。</p> : (
             <div className="home-documents">
               {documents.map((document) => (
-                <button
-                  className="home-document"
-                  key={document.id}
-                  type="button"
-                  onClick={() => onOpenDocument(document.id)}
-                >
-                  {document.title}
+                <button className="home-document" key={document.id} type="button" aria-label={document.title}
+                  onClick={() => onOpenDocument(document.id)}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v5h5M9 12h6M9 16h6" /></svg>
+                  <span>{document.title}</span><span className="home-document-type">{document.format === 'markdown' ? 'Markdown' : 'TXT'}</span>
+                  <span aria-hidden="true">↗</span>
                 </button>
               ))}
             </div>

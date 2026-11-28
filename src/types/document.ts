@@ -11,3 +11,9 @@ export type StudyDocument = {
   format: 'text' | 'markdown';
   content: string;
 };
+
+export type DocumentImportResult =
+  | { ok: true; document: StudyDocument }
+  | { ok: false; message: string };
+
+export type DocumentImporter = (file: File) => Promise<DocumentImportResult>;

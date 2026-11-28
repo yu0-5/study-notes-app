@@ -6,12 +6,14 @@ import { streamStudyChat } from '../services/studyChat.js';
 type ChatDependencies = {
   stream: typeof streamStudyChat;
   acquire: () => (() => void) | null;
+  path?: '/api/chats/stream' | '/api/notes/organize/stream';
+  schema?: typeof chatInputSchema;
 };
 
-export function createStudyChatRouter({ stream, acquire }: ChatDependencies) {
+export function createStudyChatRouter({ stream, acquire, path = '/api/chats/stream', schema = chatInputSchema }: ChatDependencies) {
   const router = Router();
-  router.post('/api/chats/stream', async (request, response) => {
-    const validated = chatInputSchema.safeParse(request.body as unknown);
+  router.post(path, async (request, response) => {
+    const validated = schema.safeParse(request.body as unknown);
     if (!validated.success) {
       response.status(400).json({ code: 'VALIDATION_ERROR',
         message: validated.error.issues[0]?.message ?? '问答输入校验失败' });

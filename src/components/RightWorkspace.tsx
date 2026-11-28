@@ -21,7 +21,7 @@ export function RightWorkspace({
   const notesTabRef = useRef<HTMLButtonElement>(null);
   const previousPanelRef = useRef(activePanel);
 
-  // 采纳草稿等操作也会切换面板，将焦点移到新标签，避免留在隐藏内容中。
+  // 面板切换后同步焦点，避免焦点留在隐藏内容中。
   useEffect(() => {
     if (previousPanelRef.current === activePanel) {
       return;
@@ -85,7 +85,7 @@ export function RightWorkspace({
         </button>
       </div>
 
-      {/* 只切换可见性，保留候选状态和请求；重新确认输入仍由原 requestId 重置。 */}
+      {/* 只切换可见性，保留对话、请求和个人笔记编辑状态。 */}
       <div
         id={`${id}-ai-panel`}
         role="tabpanel"

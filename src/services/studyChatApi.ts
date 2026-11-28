@@ -12,9 +12,10 @@ const eventSchema = z.discriminatedUnion('event', [
 
 export async function streamStudyChat(
   input: StudyChatInput, signal: AbortSignal, onDelta: (text: string) => void,
+  endpoint: '/api/chats/stream' | '/api/notes/organize/stream' = '/api/chats/stream',
 ): Promise<{ model: string; content: string }> {
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(130000)]);
-  const response = await fetch('/api/chats/stream', {
+  const response = await fetch(endpoint, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input), signal: requestSignal,
   });

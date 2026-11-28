@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { StudyDocument } from '../types/document';
+import { useMemo, useState } from 'react';
+import type { DocumentImportResult, StudyDocument } from '../types/document';
 import { DEFAULT_PROJECT_ID } from '../data/initialProjects';
 import {
   loadWorkspace,
@@ -49,7 +49,10 @@ export function useWorkspace() {
   const selectedDocument = documents.find((doc) => doc.id === selectedId);
   const note = notesById[selectedId] ?? '';
 
-  const currentSnapshot = createWorkspaceSnapshot(documents, notesById);
+  const currentSnapshot = useMemo(
+    () => createWorkspaceSnapshot(documents, notesById),
+    [documents, notesById],
+  );
   const hasUnsavedChanges =
     !loadError && currentSnapshot !== savedSnapshot;
 
@@ -58,21 +61,24 @@ export function useWorkspace() {
     setSelectedId(id);
   }
 
-  async function importDocument(file: File): Promise<boolean> {
+  function importFailed(message: string): DocumentImportResult {
+    setImportMessage(message);
+    return { ok: false, message };
+  }
+
+  async function importDocument(file: File): Promise<DocumentImportResult> {
     if (loadError) {
-      setImportMessage('读取异常尚未解决，暂时无法导入资料');
-      return false;
+      return importFailed('读取异常尚未解决，暂时无法导入资料');
     }
 
     if (isReadingFile) {
-      return false;
+      return { ok: false, message: '正在导入资料，请稍后再试' };
     }
 
     const errorMessage = validateTextFile(file);
 
     if (errorMessage) {
-      setImportMessage(errorMessage);
-      return false;
+      return importFailed(errorMessage);
     }
 
     setIsReadingFile(true);
@@ -85,13 +91,11 @@ export function useWorkspace() {
       }).decode(buffer);
 
       if (content.includes('\u0000')) {
-        setImportMessage('文件包含异常内容，请选择正常的文本文件');
-        return false;
+        return importFailed('文件包含异常内容，请选择正常的文本文件');
       }
 
       if (content.trim() === '') {
-        setImportMessage('文件内容为空，请选择包含正文的文件');
-        return false;
+        return importFailed('文件内容为空，请选择包含正文的文件');
       }
 
       const newDocument: StudyDocument = {
@@ -110,11 +114,10 @@ export function useWorkspace() {
       setSaveMessage('');
       setImportMessage(`已导入:${newDocument.title}`);
 
-      return true;
+      return { ok: true, document: newDocument };
     } catch (error) {
       console.error('读取文件失败', error);
-      setImportMessage('读取文件失败，请检查文件格式或内容');
-      return false;
+      return importFailed('读取文件失败，请检查文件格式或内容');
     } finally {
       setIsReadingFile(false);
     }

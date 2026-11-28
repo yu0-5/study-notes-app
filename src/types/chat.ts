@@ -4,7 +4,8 @@ export type ChatMessage = {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  status: 'streaming' | 'completed' | 'stopped' | 'error';
+  status: 'waiting' | 'streaming' | 'completed' | 'stopped' | 'error';
+  contextTruncated?: boolean;
   error?: string;
   mode?: ChatMode;
   model?: string;

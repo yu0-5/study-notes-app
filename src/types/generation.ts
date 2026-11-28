@@ -20,6 +20,7 @@ export type GenerationInputSnapshot = {
     characterCount: number;
     range: GenerationRange;
     preferences: LearningPreferences;
+    learningRequest?: string;
     createdAt:string;
 }
 

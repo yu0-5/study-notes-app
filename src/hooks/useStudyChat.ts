@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { StudyDocument } from '../types/document';
 import type { ChatMessage } from '../types/chat';
-import { streamDemoChat } from '../services/demoChat';
 import { streamStudyChat } from '../services/studyChatApi';
 import { createChatInput } from '../utils/studyChatInput';
-import { CHAT_SOURCE_LIMIT, type ChatMode, type StudyChatInput } from '../../shared/chat';
+import { createStreamTextBuffer, type StreamTextBuffer } from '../utils/streamTextBuffer';
+import { CHAT_SOURCE_LIMIT, CHAT_QUESTION_LIMIT, type StudyChatInput } from '../../shared/chat';
 
 type ActiveReply = {
   documentId: string;
   controller: AbortController;
+  buffer: StreamTextBuffer;
 };
 
 export function useStudyChat(
@@ -22,7 +23,6 @@ export function useStudyChat(
     useState<Record<string, ChatMessage[]>>({});
 
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
-  const [mode, setMode] = useState<ChatMode>('demo');
   const activeReplyRef = useRef<ActiveReply | null>(null);
 
   const documentId = document?.id ?? '';
@@ -33,9 +33,9 @@ export function useStudyChat(
   const sourceCount = useMemo(() =>
     Array.from(document?.content.replace(/\r\n?/g, '\n') ?? '').length,
   [document?.content]);
-  const sourceError = mode !== 'ai' || !document ? ''
+  const sourceError = !document ? ''
     : !document.content.trim() ? '当前资料没有可供问答的正文'
-    : sourceCount > CHAT_SOURCE_LIMIT ? '当前原文超过 12000 个字符，真实问答暂支持整篇短资料，请先导入精简后的内容' : '';
+    : sourceCount > CHAT_SOURCE_LIMIT ? `当前文件超过 ${CHAT_SOURCE_LIMIT} 个字符，请精简文件后再研读` : '';
 
   const retryableMessageId =
     lastMessage?.role === 'assistant' &&
@@ -47,18 +47,19 @@ export function useStudyChat(
     return () => {
       const activeReply = activeReplyRef.current;
       activeReplyRef.current = null;
+      activeReply?.buffer.cancel();
       activeReply?.controller.abort();
     };
   }, []);
 
-  function changeDraft(content: string) {
-    if (!document) {
+  function changeDraft(content: string, targetId = document?.id) {
+    if (!targetId) {
       return;
     }
 
     setDraftsByDocument((previous) => ({
       ...previous,
-      [document.id]: content,
+      [targetId]: content,
     }));
   }
 
@@ -87,13 +88,19 @@ export function useStudyChat(
   async function runReply(
     sourceId: string,
     sourceTitle: string,
-    question: string,
     answerId: string,
-    replyMode: ChatMode,
-    input?: StudyChatInput,
+    input: StudyChatInput,
   ) {
     const controller = new AbortController();
-    const activeReply: ActiveReply = { documentId: sourceId, controller };
+    const buffer = createStreamTextBuffer((text) => {
+      if (activeReplyRef.current !== activeReply) return;
+      updateMessage(sourceId, answerId, (message) => ({
+        ...message,
+        content: message.content + text,
+        status: 'streaming',
+      }));
+    });
+    const activeReply: ActiveReply = { documentId: sourceId, controller, buffer };
     activeReplyRef.current = activeReply;
     setReplyingTo(sourceTitle);
 
@@ -101,19 +108,10 @@ export function useStudyChat(
       const onDelta = (text: string) => {
         if (controller.signal.aborted || activeReplyRef.current !== activeReply) return;
 
-        updateMessage(sourceId, answerId, (message) => ({
-          ...message,
-          content: message.content + text,
-        }));
+        buffer.push(text);
       };
-      let model: string | undefined;
-      if (replyMode === 'ai') {
-        if (!input) throw new Error('问答输入缺失，请重新提问');
-        const result = await streamStudyChat(input, controller.signal, onDelta);
-        model = result.model;
-      } else {
-        await streamDemoChat({ documentTitle: sourceTitle, question, signal: controller.signal, onDelta });
-      }
+      const result = await streamStudyChat(input, controller.signal, onDelta);
+      const model = result.model;
 
       controller.signal.throwIfAborted();
 
@@ -121,16 +119,19 @@ export function useStudyChat(
         return;
       }
 
+      buffer.finish();
       updateMessage(sourceId, answerId, (message) => ({
         ...message,
         status: 'completed',
         model,
+        input: undefined,
       }));
     } catch (error) {
       if (activeReplyRef.current !== activeReply) {
         return;
       }
 
+      buffer.finish();
       updateMessage(sourceId, answerId, (message) => ({
         ...message,
         status: controller.signal.aborted ? 'stopped' : 'error',
@@ -141,6 +142,7 @@ export function useStudyChat(
             : '回答失败，请重试',
       }));
     } finally {
+      buffer.cancel();
       if (activeReplyRef.current === activeReply) {
         activeReplyRef.current = null;
         setReplyingTo(null);
@@ -148,14 +150,14 @@ export function useStudyChat(
     }
   }
 
-  async function send() {
+  async function send(request = draft) {
     if (
       !document ||
       disabled ||
       sourceError ||
       activeReplyRef.current ||
-      draft.trim() === '' ||
-      Array.from(draft).length > 1000
+      request.trim() === '' ||
+      Array.from(request.trim()).length > CHAT_QUESTION_LIMIT
     ) {
       return;
     }
@@ -163,42 +165,44 @@ export function useStudyChat(
     // 固定本次操作的来源，后续不再读取当前选中的资料。
     const sourceId = document.id;
     const sourceTitle = document.title || '未命名资料';
-    const question = draft.trim();
+    const question = request.trim();
     const answerId = crypto.randomUUID();
-    const input = mode === 'ai' ? createChatInput(document, question, messages) : undefined;
+    const input = createChatInput(document, question, messages);
 
     const userMessage: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
       content: question,
       status: 'completed',
-      mode,
+      mode: 'ai',
+      contextTruncated: input.history.some((turn) => turn.truncated),
     };
 
     const assistantMessage: ChatMessage = {
       id: answerId,
       role: 'assistant',
       content: '',
-      status: 'streaming',
-      mode,
+      status: 'waiting',
+      mode: 'ai',
       input,
     };
 
-    setMessagesByDocument((previous) => ({
-      ...previous,
-      [sourceId]: [
-        ...(previous[sourceId] ?? []),
-        userMessage,
-        assistantMessage,
-      ],
-    }));
+    setMessagesByDocument((previous) => {
+      const sourceMessages = previous[sourceId] ?? [];
+      // 旧回答在发送下一问后不再可重试，释放它保留的完整原文和历史快照。
+      const previousAnswer = sourceMessages.at(-1);
+      const history = previousAnswer?.input
+        ? [...sourceMessages.slice(0, -1), { ...previousAnswer, input: undefined }]
+        : sourceMessages;
+      return { ...previous, [sourceId]: [...history, userMessage, assistantMessage] };
+    });
 
     setDraftsByDocument((previous) => ({
       ...previous,
       [sourceId]: '',
     }));
 
-    await runReply(sourceId, sourceTitle, question, answerId, mode, input);
+    await runReply(sourceId, sourceTitle, answerId, input);
   }
 
   async function retryLastReply() {
@@ -221,17 +225,15 @@ export function useStudyChat(
     const sourceTitle = document.title || '未命名资料';
     const answerId = retryableMessageId;
     const previousAnswer = messages.at(-1)!;
-    const replyMode = previousAnswer.mode ?? 'demo';
-    setMode(replyMode);
     // 重试复用原问题、原文和历史快照，但使用新的传输请求 ID。
     const input = previousAnswer.input
       ? { ...previousAnswer.input, requestId: crypto.randomUUID() }
-      : undefined;
+      : createChatInput(document, questionMessage.content, messages.slice(0, -2));
 
     updateMessage(sourceId, answerId, (message) => ({
       ...message,
       content: '',
-      status: 'streaming',
+      status: 'waiting',
       error: undefined,
       input,
     }));
@@ -239,15 +241,15 @@ export function useStudyChat(
     await runReply(
       sourceId,
       sourceTitle,
-      questionMessage.content,
       answerId,
-      replyMode,
       input,
     );
   }
 
   function stop() {
-    activeReplyRef.current?.controller.abort();
+    const activeReply = activeReplyRef.current;
+    activeReply?.buffer.finish();
+    activeReply?.controller.abort();
   }
 
   function clearDocument(id: string) {
@@ -256,6 +258,7 @@ export function useStudyChat(
     if (activeReply?.documentId === id) {
       // 先使旧任务失效，再取消，避免它的 catch/finally 干扰新任务。
       activeReplyRef.current = null;
+      activeReply.buffer.cancel();
       activeReply.controller.abort();
       setReplyingTo(null);
     }
@@ -276,10 +279,7 @@ export function useStudyChat(
   }
 
   return {
-    mode,
-    changeMode: (nextMode: ChatMode) => {
-      if (!activeReplyRef.current) setMode(nextMode);
-    },
+    mode: 'ai' as const,
     sourceCount,
     sourceError,
     draft,

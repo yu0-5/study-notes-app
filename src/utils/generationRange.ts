@@ -1,8 +1,6 @@
 import type { StudyDocument } from '../types/document';
 import type { GenerationRange } from '../types/generation';
-
-const WHOLE_SOURCE_LIMIT = 12000;
-const SELECTION_SOURCE_LIMIT = 6000;
+import { GENERATION_SOURCE_LIMITS } from '../../shared/generation';
 
 // textarea 会统一换行；计算选区时也使用相同原文，避免偏移错位。
 export function normalizeSourceText(content: string): string {
@@ -15,7 +13,7 @@ export function getGenerationSource(
 ) {
   const activeRange = range?.documentId === document?.id ? range : null;
   const isSelection = activeRange?.mode === 'selection';
-  const limit = isSelection ? SELECTION_SOURCE_LIMIT : WHOLE_SOURCE_LIMIT;
+  const limit = GENERATION_SOURCE_LIMITS[isSelection ? 'selection' : 'whole'];
 
   if (!document) {
     return { text: '', count: 0, limit, error: '请先选择资料' };

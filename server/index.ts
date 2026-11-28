@@ -8,7 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { buildDemoDraft } from './services/demoGeneration.js';
 import { once } from 'node:events';
 import { createStudyChatRouter } from './routes/studyChat.js';
+import { noteOrganizationSchema, streamOrganizeNotes } from './services/organizeNotes.js';
 import { streamStudyChat } from './services/studyChat.js';
+import { jsonBodyParser } from './middleware/jsonBody.js';
 
 const envPath = new URL('../.env', import.meta.url);
 
@@ -18,7 +20,7 @@ if (existsSync(envPath)) {
 const app = express();
 const PORT = 3001;
 
-app.use(express.json({ limit: '256kb' }));
+app.use(jsonBodyParser);
 
 app.get('/api/health', (_request, response) => {
   response.json({
@@ -83,16 +85,19 @@ app.post('/api/demo/generations', (request, response) => {
   });
 });
 let isModleGenerating = false;
+const acquireModelTask = () => {
+  if (isModleGenerating) return null;
+  isModleGenerating = true;
+  return () => { isModleGenerating = false; };
+};
 
 // 与笔记生成共用单进程任务锁，避免两个入口同时占用模型。
 app.use(createStudyChatRouter({
   stream: streamStudyChat,
-  acquire: () => {
-    if (isModleGenerating) return null;
-    isModleGenerating = true;
-    return () => { isModleGenerating = false; };
-  },
+  acquire: acquireModelTask,
 }));
+app.use(createStudyChatRouter({ path: '/api/notes/organize/stream', schema: noteOrganizationSchema,
+  stream: streamOrganizeNotes, acquire: acquireModelTask }));
 
 app.post('/api/generations', async (request, response) => { 
   const body : unknown = request.body;

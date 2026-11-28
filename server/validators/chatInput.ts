@@ -18,6 +18,7 @@ export const chatInputSchema: z.ZodType<StudyChatInput> = z.object({
   history: z.array(z.object({
     question: text('历史问题', CHAT_QUESTION_LIMIT),
     answer: text('历史回答', CHAT_HISTORY_LIMIT),
+    truncated: z.boolean().optional(),
   }).strict()).max(CHAT_HISTORY_TURNS, '历史问答不能超过 4 轮')
     .refine((turns) => turns.reduce((count, turn) =>
       count + Array.from(turn.question).length + Array.from(turn.answer).length, 0,

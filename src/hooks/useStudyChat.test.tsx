@@ -1,12 +1,12 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StudyDocument } from '../types/document';
-import { streamDemoChat } from '../services/demoChat';
+import { streamStudyChat } from '../services/studyChatApi';
 import { useStudyChat } from './useStudyChat';
 
-vi.mock('../services/demoChat', () => ({ streamDemoChat: vi.fn() }));
+vi.mock('../services/studyChatApi', () => ({ streamStudyChat: vi.fn() }));
 
-type ReplyOptions = Parameters<typeof streamDemoChat>[0];
+type ReplyOptions = { question: string; signal: AbortSignal; onDelta: (text: string) => void };
 type PendingReply = ReplyOptions & {
   resolve: () => void;
   reject: (error: Error) => void;
@@ -36,11 +36,11 @@ function startChat(chat: ReturnType<typeof renderChat>, question = '问题 A') {
 
 beforeEach(() => {
   replies = [];
-  vi.mocked(streamDemoChat).mockReset();
+  vi.mocked(streamStudyChat).mockReset();
   // 故意不响应 abort：模拟取消后仍迟到的第三方回调。
-  vi.mocked(streamDemoChat).mockImplementation((options) =>
-    new Promise<void>((resolve, reject) => {
-      replies.push({ ...options, resolve, reject });
+  vi.mocked(streamStudyChat).mockImplementation((input, signal, onDelta) =>
+    new Promise((resolve, reject) => {
+      replies.push({ question: input.question, signal, onDelta, resolve: () => resolve({ model: 'test-model', content: '' }), reject });
     }),
   );
 });
@@ -154,7 +154,7 @@ describe('按资料隔离的会话和任务生命周期', () => {
     expect(chat.result.current.messages[1].status).toBe('error');
     expect(chat.result.current.messages[1].error).toBe('模拟故障');
     act(() => { void chat.result.current.retryLastReply(); });
-    expect(chat.result.current.messages[1].status).toBe('streaming');
+    expect(chat.result.current.messages[1].status).toBe('waiting');
     expect(chat.result.current.messages[1].error).toBeUndefined();
   });
 
@@ -173,16 +173,16 @@ describe('按资料隔离的会话和任务生命周期', () => {
     expect(chat.result.current.messages).toEqual([]);
   });
 
-  it.each(['   ', '😀'.repeat(1001)])('空白或超长问题不能启动回答', (question) => {
+  it.each(['   ', '😀'.repeat(4001)])('空白或超长问题不能启动回答', (question) => {
     const chat = renderChat();
     startChat(chat, question);
     expect(replies).toHaveLength(0);
     expect(chat.result.current.messages).toEqual([]);
   });
 
-  it('允许恰好 1000 个 Unicode 码点，禁用和无资料时不可发送', () => {
+  it('允许恰好 4000 个 Unicode 码点，禁用和无资料时不可发送', () => {
     const chat = renderChat();
-    startChat(chat, '😀'.repeat(1000));
+    startChat(chat, '😀'.repeat(4000));
     expect(replies).toHaveLength(1);
     act(() => chat.result.current.clearDocument(docA.id));
     chat.rerender({ document: docB, disabled: true });

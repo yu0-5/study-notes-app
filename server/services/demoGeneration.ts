@@ -15,7 +15,10 @@ export function buildDemoDraft(input: GenerationInput): string {
     interview: '整理回答提纲，并列出需要进一步解释的原理。',
   };
 
-  const quotedSource = input.sourceText
+  // 模拟模板只引用节选，避免更大的输入让候选超过个人笔记上限。
+  const sourceCharacters = Array.from(input.sourceText);
+  const isExcerpt = sourceCharacters.length > 2000;
+  const quotedSource = sourceCharacters.slice(0, 2000).join('')
     .split('\n')
     .map((line) => `> ${line}`)
     .join('\n');
@@ -27,16 +30,18 @@ export function buildDemoDraft(input: GenerationInput): string {
     '',
     '## 本次学习配置',
     '',
-    `- 学习目标：${goalLabels[preferences.goal]}`,
-    `- 当前基础：${preferences.level === 'beginner' ? '初次学习' : '已经学过'}`,
-    `- 内容详略：${preferences.detail === 'concise' ? '简洁' : '详细'}`,
+    ...(input.learningRequest?.trim()
+      ? ['学习诉求：', '', input.learningRequest.trim()]
+      : [`- 学习目标：${goalLabels[preferences.goal]}`,
+        `- 当前基础：${preferences.level === 'beginner' ? '初次学习' : '已经学过'}`,
+        `- 内容详略：${preferences.detail === 'concise' ? '简洁' : '详细'}`]),
     '',
-    '## 本次输入原文',
+    isExcerpt ? '## 本次输入原文（仅展示前 2000 个字符）' : '## 本次输入原文',
     '',
     quotedSource,
     '',
     '## 待完成的整理任务',
     '',
-    learningTasks[preferences.goal],
+    input.learningRequest?.trim() ? '请核对原文，再按上面的学习诉求整理笔记。' : learningTasks[preferences.goal],
   ].join('\n');
 }

@@ -1,10 +1,17 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { streamStudyChat } from './services/studyChatApi';
+vi.mock('./services/studyChatApi', () => ({ streamStudyChat: vi.fn() }));
 
 // 测试真实的 Hook、组件与模拟服务；禁止任何意外的网络/模型请求。
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.mocked(streamStudyChat).mockReset().mockImplementation((_input, signal, onDelta) => new Promise((resolve, reject) => {
+    const abort = () => { clearTimeout(timer); reject(new DOMException('停止', 'AbortError')); };
+    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); onDelta('测试回答'); resolve({ model: 'test-model', content: '测试回答' }); }, 80);
+    signal.addEventListener('abort', abort, { once: true });
+  }));
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('此测试禁止网络请求'); }));
   localStorage.clear();
   localStorage.setItem('study-workspace-v1', JSON.stringify({
@@ -26,8 +33,8 @@ afterEach(() => {
 function openChat() {
   render(<App />);
   fireEvent.click(screen.getByRole('button', { name: '资料 A' }));
-  fireEvent.click(screen.getByRole('button', { name: '资料问答' }));
-  fireEvent.change(screen.getByRole('textbox', { name: '针对当前资料提问' }), {
+
+  fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), {
     target: { value: '解释一下这个概念' },
   });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
@@ -38,16 +45,16 @@ describe('删除资料的页面联动', () => {
   it('取消删除保留资料、下一问和正在进行的回答', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     openChat();
-    fireEvent.change(screen.getByRole('textbox', { name: '针对当前资料提问' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), {
       target: { value: '下一问' },
     });
     fireEvent.click(screen.getByRole('button', { name: '删除资料：资料 A' }));
     expect(confirm).toHaveBeenCalledOnce();
     expect(screen.getByRole('button', { name: '停止回答' })).toBeDefined();
-    expect((screen.getByRole('textbox', { name: '针对当前资料提问' }) as HTMLTextAreaElement).value)
+    expect((screen.getByRole('textbox', { name: '学习诉求' }) as HTMLTextAreaElement).value)
       .toBe('下一问');
     await act(async () => { await vi.runAllTimersAsync(); });
-    expect(screen.getByText('模拟回答已完成。')).toBeDefined();
+    expect(screen.getByText('回答已完成，模型：test-model')).toBeDefined();
     expect(screen.getByRole('button', { name: '删除资料：资料 A' })).toBeDefined();
   });
 
@@ -58,15 +65,15 @@ describe('删除资料的页面联动', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除资料：资料 A' }));
     expect(screen.queryByRole('button', { name: '删除资料：资料 A' })).toBeNull();
     expect(screen.queryByRole('button', { name: '停止回答' })).toBeNull();
-    expect(screen.getByText('从一个不理解的概念开始提问吧。')).toBeDefined();
+    expect(screen.getByRole('heading', { name: '把资料变成自己的理解' })).toBeDefined();
     expect(vi.getTimerCount()).toBe(0);
 
-    fireEvent.change(screen.getByRole('textbox', { name: '针对当前资料提问' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), {
       target: { value: 'B 的新问题' },
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await act(async () => { await vi.runAllTimersAsync(); });
-    expect(screen.getByText('模拟回答已完成。')).toBeDefined();
+    expect(screen.getByText('回答已完成，模型：test-model')).toBeDefined();
     expect(screen.queryByText('解释一下这个概念', { exact: true })).toBeNull();
 
     const before = JSON.parse(localStorage.getItem('study-workspace-v1')!);
@@ -79,13 +86,13 @@ describe('删除资料的页面联动', () => {
     expect(after).not.toHaveProperty('messages');
   });
 
-  it('删除其他资料不影响当前资料的模拟回答', async () => {
+  it('删除其他资料不影响当前资料的AI 回答', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     openChat();
     fireEvent.click(screen.getByRole('button', { name: '删除资料：资料 B' }));
     expect(screen.getByRole('button', { name: '停止回答' })).toBeDefined();
     await act(async () => { await vi.runAllTimersAsync(); });
-    expect(screen.getByText('模拟回答已完成。')).toBeDefined();
+    expect(screen.getByText('回答已完成，模型：test-model')).toBeDefined();
     expect(screen.getByRole('button', { name: '删除资料：资料 A' })).toBeDefined();
   });
 
@@ -95,7 +102,7 @@ describe('删除资料的页面联动', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除资料：资料 A' }));
     fireEvent.click(screen.getByRole('button', { name: '删除资料：资料 B' }));
     await act(async () => { await vi.runAllTimersAsync(); });
-    expect((screen.getByRole('textbox', { name: '针对当前资料提问' }) as HTMLTextAreaElement).disabled)
+    expect((screen.getByRole('textbox', { name: '学习诉求' }) as HTMLTextAreaElement).disabled)
       .toBe(true);
     expect(screen.queryByRole('button', { name: '停止回答' })).toBeNull();
     expect(vi.getTimerCount()).toBe(0);

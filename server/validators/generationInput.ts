@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GENERATION_SOURCE_LIMITS, LEARNING_REQUEST_LIMIT } from '../../shared/generation.js';
 
 const preferencesSchema = z.object({
     goal: z.enum(['understand', 'review', 'interview']),
@@ -26,6 +27,10 @@ export const generationInputSchema = z.object({
     characterCount: z.number().int().nonnegative(),
     createdAt: z.iso.datetime(),
     preferences: preferencesSchema,
+    learningRequest: z.string().trim().refine(
+        (text) => Array.from(text).length <= LEARNING_REQUEST_LIMIT,
+        { message: `学习诉求不能超过 ${LEARNING_REQUEST_LIMIT} 个字符` },
+    ).optional(),
     range: rangeSchema,
 })
   .refine(
@@ -57,7 +62,7 @@ export const generationInputSchema = z.object({
   )
   .refine(
     (input) => {        
-        const limit = input.range.mode === 'selection' ? 6000 : 12000;
+        const limit = GENERATION_SOURCE_LIMITS[input.range.mode];
         return Array.from(input.sourceText).length <= limit;
     },
         

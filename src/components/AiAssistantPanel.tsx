@@ -1,156 +1,58 @@
-import { useState } from 'react';
-import type { ReactNode } from 'react';
-import type { StudyDocument } from '../types/document';
-import { ChatComposer } from './ChatComposer';
-
+import type { DocumentImporter, StudyDocument } from '../types/document';
 import type { StudyChat } from '../hooks/useStudyChat';
-import { MarkdownPreview } from './MarkdownPreview';
+import { useChatScroll } from '../hooks/useChatScroll';
+import { useChatWindow } from '../hooks/useChatWindow';
+import { StudyChatMessage } from './StudyChatMessage';
+import { AssistantWelcome } from './AssistantWelcome';
+import { LearningRequestComposer } from './LearningRequestComposer';
 
 type AiAssistantPanelProps = {
   document: StudyDocument | undefined;
   disabled: boolean;
+  active?: boolean;
   chat: StudyChat;
-  generationPanel: ReactNode;
+  onImport: DocumentImporter;
 };
 
-export function AiAssistantPanel({
-  document,
-  disabled,
-  chat,
-  generationPanel,
-}: AiAssistantPanelProps) {
-  const [task, setTask] =
-    useState<'generation' | 'chat'>('generation');
-
-  const {
-    draft,
-    messages,
-    isReplying,
-    replyingTo,
-    retryableMessageId,
-    changeDraft: handleDraftChange,
-    send: handleSend,
-    stop: handleStop,
-    retryLastReply: handleRetry,
-    mode,
-    changeMode,
-    sourceCount,
-    sourceError,
-  } = chat;
-
-  const chatDisabled = disabled || !document;
-
+export function AiAssistantPanel({ document, disabled, chat, onImport, active = true }: AiAssistantPanelProps) {
+  const documentId = document?.id ?? '';
+  const { visibleMessages, start, expanded, showEarlier, collapse } = useChatWindow(documentId, chat.messages);
+  const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend } =
+    useChatScroll(documentId, chat.messages, active, start);
   return (
-    <section className="ai-assistant-panel" aria-label="AI 学习任务">
-      <div className="ai-task-switch" role="group" aria-label="选择任务">
-        <button
-          type="button"
-          aria-pressed={task === 'generation'}
-          onClick={() => setTask('generation')}
-        >
-          生成笔记
-        </button>
-
-        <button
-          type="button"
-          aria-pressed={task === 'chat'}
-          onClick={() => setTask('chat')}
-        >
-          资料问答
-        </button>
-      </div>
-
-      <div
-        className="ai-task-panel"
-        hidden={task !== 'generation'}
-      >
-        {generationPanel}
-      </div>
-
-      <div
-        className="ai-task-panel chat-task-panel"
-        hidden={task !== 'chat'}
-      >
-        <p>
-          当前资料：{document?.title ?? '请先选择资料'}
-        </p>
-
-        <label className="chat-mode-picker">
-          问答方式
-          <select value={mode} disabled={disabled || isReplying}
-            onChange={(event) => {
-              const value = event.target.value;
-              if (value === 'demo' || value === 'ai') changeMode(value);
-            }}>
-            <option value="demo">模拟问答</option>
-            <option value="ai">DeepSeek 真实问答</option>
-          </select>
-        </label>
-
-        <p className="chat-demo-hint">
-          {isReplying
-            ? `正在为《${replyingTo}》${mode === 'ai' ? '生成真实回答' : '模拟回答'}，可停止后继续提问。`
-            : mode === 'ai'
-              ? `将发送当前整篇原文（${sourceCount} / 12000 个字符）与最近最多 4 轮完整真实问答给 DeepSeek，消耗 API 额度；历史合计最多 12000 字符。`
-              : '当前为模拟回答，不分析正文、不调用真实模型。'}
-        </p>
-        {sourceError && <p role="alert">{sourceError}</p>}
-
-        <div className="chat-messages" aria-label="对话记录">
-          {messages.length === 0 ? (
-            <p>从一个不理解的概念开始提问吧。</p>
-          ) : (
-            messages.map((message) => (
-              <article
-                className={message.role === 'user' ? 'chat-question' : 'chat-answer'}
-                key={message.id}
-              >
-                <strong>{message.role === 'user' ? '你' : message.mode === 'ai' ? '助手（DeepSeek）' : '助手（模拟）'}</strong>
-                {message.role === 'user' ? (
-                  <p>{message.content}</p>
-                ) : (
-                  <>
-                    {message.content ? (
-                      <MarkdownPreview content={message.content} />
-                    ) : (
-                      <p>尚未收到正文。</p>
-                    )}
-                    {message.status === 'streaming' && (
-                      <p role="status">{message.mode === 'ai' ? '正在接收回答……' : '正在模拟回答……'}</p>
-                    )}
-                    {message.status === 'stopped' && (
-                      <p>已停止，以上为未完成片段。</p>
-                    )}
-                    {message.status === 'completed' && <p>{message.mode === 'ai' ? `回答已完成，模型：${message.model}` : '模拟回答已完成。'}</p>}
-                    {message.status === 'error' && <p role="alert">{message.error}</p>}
-                    {message.id === retryableMessageId && (
-                      <div>
-                      <p>重试沿用这条回答原有的生成方式和资料快照。</p>
-                      <button
-                        type="button"
-                        disabled={chatDisabled || isReplying}
-                        onClick={handleRetry}
-                      >
-                        重试这条回答
-                      </button>
-                      </div>
-                    )}
-                  </>
-                )}
-              </article>
-            ))
-          )}
+    <section className="ai-assistant-panel" aria-label="AI 学习助手">
+      <div className="chat-context-hint">{document ? `正在研读：${document.title}` : '请先上传学习资料'}</div>
+      <div className="chat-messages" aria-label="对话记录" tabIndex={0}
+        ref={viewportRef} onScroll={onScroll}>
+        <div className="chat-messages-content" ref={contentRef}>
+          {(start > 0 || expanded) && <div className="chat-history-controls">
+            {start > 0 && <button type="button" onClick={() => { prepareForPrepend(); showEarlier(); }}>
+              查看更早对话（{start} 条）
+            </button>}
+            {expanded && <button type="button" onClick={() => { scrollToLatest(); collapse(); }}>收起较早对话</button>}
+          </div>}
+          {chat.messages.length === 0 ? <AssistantWelcome /> : visibleMessages.map((message) => (
+            <StudyChatMessage key={message.id} message={message}>
+              {message.id === chat.retryableMessageId && (
+                <button className="assistant-retry" type="button" disabled={disabled || chat.isReplying}
+                  onClick={() => { scrollToLatest(); void chat.retryLastReply(); }}>重试这条回答</button>
+              )}
+            </StudyChatMessage>
+          ))}
         </div>
-
-        <ChatComposer
-          value={draft}
-          disabled={chatDisabled}
-          sendDisabled={Boolean(sourceError)}
-          isReplying={isReplying}
-          onChange={handleDraftChange}
-          onSend={handleSend}
-          onStop={handleStop}
-        />
+      </div>
+      <div className="assistant-compose-dock">
+        {showLatest && <button type="button" className="assistant-latest"
+          onClick={scrollToLatest}>回到最新 ↓</button>}
+        {chat.isReplying && <div className="assistant-reply-status">
+          <span role="status">正在处理《{chat.replyingTo}》的提问…</span>
+          <button type="button" onClick={chat.stop}>停止回答</button>
+        </div>}
+        <LearningRequestComposer key={document?.id ?? 'no-document'} value={chat.draft} onChange={chat.changeDraft}
+          disabled={disabled} inputDisabled={!document} onImport={onImport} onSubmit={() => { void chat.send(); }}
+          submitDisabled={!document || chat.isReplying || Boolean(chat.sourceError) || !chat.draft.trim()}
+          actionLabel="发送" attachmentTitle={document?.title} />
+        {chat.sourceError && <p role="alert" className="input-error">{chat.sourceError}</p>}
       </div>
     </section>
   );

@@ -15,9 +15,9 @@ export function DocumentReader({ document }: DocumentReaderProps) {
             {!document ? (
                 <p>点击左侧资料查看正文</p>
             ) : document.format === 'markdown' ? (
-                <MarkdownPreview content={document.content} />
+                <div data-note-selectable><MarkdownPreview content={document.content} /></div>
             ) : (
-                <p className='reader-content'>
+                <p className='reader-content' data-note-selectable>
                     {document.content}
                     </p>  
             )}
