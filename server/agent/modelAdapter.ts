@@ -4,7 +4,8 @@ import { requestDeepSeekCompletion, type CompletionMessage, type ModelToolCall }
 import { agentTools } from './tools.js';
 
 export type ModelReply = { model: string; content: string; toolCalls: ModelToolCall[]; outputTokens: number | null };
-export type AgentModel = (messages: CompletionMessage[], signal: AbortSignal, maxTokens: number) => Promise<ModelReply>;
+export type AgentModel = (messages: CompletionMessage[], signal: AbortSignal, maxTokens: number,
+  options?: { reportOnly: boolean }) => Promise<ModelReply>;
 const deltaSchema = z.object({ model: z.string().min(1), choices: z.array(z.object({ index: z.literal(0),
   delta: z.object({ content: z.string().nullish(), tool_calls: z.array(z.object({ index: z.number().int().min(0).max(3),
     id: z.string().optional(), type: z.literal('function').optional(),
@@ -52,8 +53,14 @@ export function createAgentModelParser() {
   } };
 }
 
-export const callAgentModel: AgentModel = async (messages, signal, maxTokens) => {
-  const response = await requestDeepSeekCompletion(messages, signal, true, { tools: agentTools, maxTokens });
+export const callAgentModel: AgentModel = async (messages, signal, maxTokens, options) => {
+  // 非思考模式支持指定函数；收尾时不再给模型继续检索的选择。
+  // https://api-docs.deepseek.com/api/create-chat-completion/#request
+  const response = await requestDeepSeekCompletion(messages, signal, true, {
+    tools: options?.reportOnly ? agentTools.filter(t => t.function.name === 'submit_report') : agentTools,
+    ...(options?.reportOnly ? { toolChoice: { type: 'function' as const, function: { name: 'submit_report' } } } : {}),
+    maxTokens,
+  });
   if (!response.body || !response.headers.get('content-type')?.toLowerCase().startsWith('text/event-stream')) {
     await response.body?.cancel(); throw new Error('模型没有返回 SSE 数据流');
   }

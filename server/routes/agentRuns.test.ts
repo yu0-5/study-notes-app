@@ -31,7 +31,7 @@ const post = (url: string, body: unknown = input, signal?: AbortSignal) => fetch
 it('真实 HTTP + Runtime + 工具 + 前端消费者完整闭环，依据只能来自实际读取', async () => {
   let round = 0;
   await withServer(async messages => {
-    round++; const prev = messages.at(-1)!;
+    round++; const prev = messages.findLast(m => m.role === 'tool')!;
     const name = round === 1 ? 'search_documents' : round === 2 ? 'read_passage' : 'submit_report';
     const args = round === 1 ? { query: '状态' } : round === 2 ? { chunkId: JSON.parse(prev.content!)[0].chunkId }
       : { title: '状态学习', sections: [{ id: 's1', title: '状态提升', markdown: '共享状态集中管理。', basis: 'source',

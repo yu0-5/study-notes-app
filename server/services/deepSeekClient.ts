@@ -18,7 +18,7 @@ const modelConfigSchema = z.object({
 
 export async function requestDeepSeekCompletion(
   messages: CompletionMessage[], signal: AbortSignal, stream: boolean,
-  options: { tools?: unknown[]; maxTokens?: number } = {},
+  options: { tools?: unknown[]; maxTokens?: number; toolChoice?: { type: 'function'; function: { name: string } } } = {},
 ): Promise<Response> {
   const result = modelConfigSchema.safeParse({
     MODEL_API_KEY: env.MODEL_API_KEY,
@@ -32,7 +32,7 @@ export async function requestDeepSeekCompletion(
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.MODEL_API_KEY}` },
     body: JSON.stringify({ model: config.MODEL_NAME, messages,
       thinking: { type: 'disabled' }, stream, max_tokens: options.maxTokens ?? 3000,
-      ...(options.tools ? { tools: options.tools, tool_choice: 'auto', stream_options: { include_usage: true } } : {}) }),
+      ...(options.tools ? { tools: options.tools, tool_choice: options.toolChoice ?? 'auto', stream_options: { include_usage: true } } : {}) }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
   });
   if (!response.ok) {

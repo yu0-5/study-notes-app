@@ -1,10 +1,12 @@
 // @vitest-environment node
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { AGENT_LIMITS, agentRequestSchema, type AgentPayload, type DocumentSnapshot } from '../../shared/agent.js';
 import { createCorpus, hashDocument } from './corpus.js';
 import { executeTool } from './tools.js';
 import { runAgent } from './runtime.js';
-import { createAgentModelParser, type AgentModel } from './modelAdapter.js';
+import { callAgentModel, createAgentModelParser, type AgentModel } from './modelAdapter.js';
+
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 export function snapshot(id = 'a', content = '共享状态提升到公共父组件。\nContext 用于跨层级共享信息。'): DocumentSnapshot {
   return { id, title: `资料 ${id}`, format: 'markdown', normalizedContent: content, contentHash: hashDocument(content) };
@@ -62,7 +64,7 @@ it('模型自主搜索、实际读取再提交，调用与结果正确配对，�
   const model: AgentModel = async messages => {
     round++;
     if (round === 1) expect(JSON.stringify(messages)).not.toContain(input.documents[0].normalizedContent);
-    const previous = messages.at(-1);
+    const previous = messages.findLast(m => m.role === 'tool');
     const tool = round === 1 ? call('c1', 'search_documents', { query: '状态' }) : round === 2
       ? call('c2', 'read_passage', { chunkId: JSON.parse(previous!.content!)[0].chunkId })
       : call('c3', 'submit_report', report(JSON.parse(previous!.content!)[0].evidenceId));
@@ -76,11 +78,96 @@ it('错误结果可回传后修正，反复无工具响应受轮次预算限制'
   const input = request(); const events: AgentPayload[] = []; let count = 0;
   await runAgent(input, createCorpus(input.documents), new AbortController().signal, async e => { events.push(e); }, async messages => {
     count++;
-    if (count === 2) expect(messages.at(-1)?.content).toContain('UNKNOWN_TOOL');
+    if (count === 2) expect(messages.findLast(m => m.role === 'tool')?.content).toContain('UNKNOWN_TOOL');
     return { model: 'fixture', content: '', toolCalls: count === 1 ? [call('bad', 'delete_file', {})] : [], outputTokens: 2 };
-  }, { ...AGENT_LIMITS, rounds: 2 });
+  }, { ...AGENT_LIMITS, rounds: 3 });
   expect(events.some(e => e.type === 'tool_failed')).toBe(true);
   expect(events.at(-1)?.type).toBe('run_budget_exhausted');
+});
+it('持续检索时预留最后两轮，只允许提交报告，错误引用可在最后一轮修正', async () => {
+  const input = request(); const corpus = createCorpus(input.documents); const events: AgentPayload[] = [];
+  const chunk = corpus.chunks[0]; let round = 0;
+  await runAgent(input, corpus, new AbortController().signal, async e => { events.push(e); }, async (_messages, _signal, _max, options) => {
+    round++;
+    expect(options?.reportOnly).toBe(round >= 5);
+    let tool;
+    if (round < 5) tool = round === 2 ? call(`c${round}`, 'read_passage', { chunkId: chunk.chunkId })
+      : call(`c${round}`, 'search_documents', { query: `状态 ${round}` });
+    else {
+      const result = report(chunk.evidenceId);
+      if (round === 5) result.sections[0].citations[0].quote = '错误引用';
+      tool = call(`c${round}`, 'submit_report', result);
+    }
+    return { model: 'fixture', content: '', toolCalls: [tool], outputTokens: 20 };
+  });
+  expect(events.some(e => e.type === 'tool_failed' && e.payload.message.includes('不一致'))).toBe(true);
+  expect(events.at(-1)).toMatchObject({ type: 'run_completed', payload: { rounds: 6, calls: 6 } });
+});
+it('缺少 usage 时保守计费也为提交及修正留出输出额度', async () => {
+  const input = request(); const corpus = createCorpus(input.documents); const chunk = corpus.chunks[0];
+  const events: AgentPayload[] = []; let round = 0;
+  await runAgent(input, corpus, new AbortController().signal, async e => { events.push(e); }, async (_messages, _signal, maxTokens, options) => {
+    round++;
+    expect(maxTokens).toBe(3000);
+    expect(options?.reportOnly).toBe(round >= 3);
+    const tool = round === 1 ? call('s', 'search_documents', { query: '状态' }) : round === 2
+      ? call('r', 'read_passage', { chunkId: chunk.chunkId }) : call('done', 'submit_report', report(chunk.evidenceId));
+    return { model: 'fixture', content: '', toolCalls: [tool], outputTokens: null };
+  });
+  expect(events.at(-1)).toMatchObject({ type: 'run_completed', payload: { rounds: 3, outputTokens: null } });
+});
+it('检索调用逼近上限时拒绝超额批次，保留提交机会且不执行新读取', async () => {
+  const input = request(); const corpus = createCorpus(input.documents); const chunk = corpus.chunks[0];
+  const events: AgentPayload[] = []; let round = 0;
+  await runAgent(input, corpus, new AbortController().signal, async e => { events.push(e); }, async (_messages, _signal, _maxTokens, options) => {
+    round++;
+    const toolCalls = round === 1 ? [call('r', 'read_passage', { chunkId: chunk.chunkId })] : round === 2
+      ? [call('s1', 'search_documents', { query: '状态' }), call('s2', 'search_documents', { query: 'Context' })]
+      : [call('done', 'submit_report', report(chunk.evidenceId))];
+    if (round === 3) expect(options?.reportOnly).toBe(true);
+    return { model: 'fixture', content: '', toolCalls, outputTokens: 20 };
+  }, { ...AGENT_LIMITS, calls: 4 });
+  expect(events.filter(e => e.type === 'tool_failed')).toHaveLength(2);
+  expect(events.at(-1)).toMatchObject({ type: 'run_completed', payload: { calls: 2 } });
+});
+it('收尾阶段模型无视工具限制时不再执行读取，也不会绕过未读引用校验', async () => {
+  const input = request(); const corpus = createCorpus(input.documents); const chunk = corpus.chunks[0];
+  const events: AgentPayload[] = []; let round = 0;
+  await runAgent(input, corpus, new AbortController().signal, async e => { events.push(e); }, async () => {
+    round++;
+    return { model: 'fixture', content: '', outputTokens: 20, toolCalls: [round === 1
+      ? call('r', 'read_passage', { chunkId: chunk.chunkId }) : call('done', 'submit_report', report(chunk.evidenceId))] };
+  }, { ...AGENT_LIMITS, rounds: 2 });
+  expect(corpus.read.size).toBe(0);
+  expect(events.filter(e => e.type === 'tool_failed')).toHaveLength(2);
+  expect(events.some(e => e.type === 'report_ready')).toBe(false);
+  expect(events.at(-1)?.type).toBe('run_budget_exhausted');
+});
+it('检索阶段超时后丢弃未完成回复，使用预留时间提交已有证据', async () => {
+  const input = request(); const corpus = createCorpus(input.documents); const events: AgentPayload[] = [];
+  const chunk = corpus.chunks[0]; let round = 0;
+  await runAgent(input, corpus, new AbortController().signal, async e => { events.push(e); }, async (_messages, _signal, _maxTokens, options) => {
+    round++;
+    if (round === 2) return new Promise(() => {});
+    if (round === 3) expect(options?.reportOnly).toBe(true);
+    return { model: 'fixture', content: '', outputTokens: 20, toolCalls: [round === 1
+      ? call('r', 'read_passage', { chunkId: chunk.chunkId }) : call('done', 'submit_report', report(chunk.evidenceId))] };
+  }, { ...AGENT_LIMITS, totalMs: 300, modelMs: 100 });
+  expect(events.at(-1)?.type).toBe('run_completed');
+  expect(events.flatMap(e => e.type === 'model_started' ? [e.payload.label] : []).at(-1)).toBe('整理讲解并核对原文引用');
+});
+it('报告阶段发送指定 submit_report 的 API 参数，工具列表只剩报告，保持非思考模式', async () => {
+  vi.stubEnv('MODEL_API_KEY', 'test-key'); vi.stubEnv('MODEL_BASE_URL', 'https://api.deepseek.com'); vi.stubEnv('MODEL_NAME', 'deepseek-flash');
+  const frame = `data: ${JSON.stringify({ model: 'fixture', choices: [{ index: 0, delta: { tool_calls: [
+    { index: 0, ...call('done', 'submit_report', report('e')) },
+  ] }, finish_reason: 'tool_calls' }] })}\n\ndata: [DONE]\n\n`;
+  const fetchMock = vi.fn(async () => new Response(frame, { headers: { 'Content-Type': 'text/event-stream' } }));
+  vi.stubGlobal('fetch', fetchMock);
+  await callAgentModel([], new AbortController().signal, 3000, { reportOnly: true });
+  const body = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
+  expect(body.tool_choice).toEqual({ type: 'function', function: { name: 'submit_report' } });
+  expect(body.tools.map((t: { function: { name: string } }) => t.function.name)).toEqual(['submit_report']);
+  expect(body.thinking).toEqual({ type: 'disabled' });
 });
 it('取消忽略 signal 的模型也会结束等待，不执行迟到工具', async () => {
   const controller = new AbortController(); const input = request(); const events: AgentPayload[] = [];
