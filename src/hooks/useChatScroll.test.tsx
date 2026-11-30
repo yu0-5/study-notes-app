@@ -18,13 +18,14 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const answer = (id = 'answer-a', content = '正文'): ChatMessage[] => [
   { id, role: 'assistant', content, status: 'streaming', mode: 'ai' },
 ];
-function Harness({ documentId = 'a', messages = answer(), active = true }) {
-  const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest } = useChatScroll(documentId, messages, active);
+function Harness({ documentId = 'a', messages = answer(), active = true, revealCompleted = false }) {
+  const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, preserveReadingPosition } = useChatScroll(documentId, messages, active, 0, revealCompleted);
   return <>
     <div ref={viewportRef} onScroll={onScroll} aria-label="对话记录">
-      <div ref={contentRef}>{messages.map((message) => <p key={message.id}>{message.content}</p>)}</div>
+      <div ref={contentRef}>{messages.map((message) => <div data-message-id={message.id} key={message.id}><p data-answer-start>{message.content}</p></div>)}</div>
     </div>
     {showLatest && <button onClick={scrollToLatest}>回到最新</button>}
+    <button onClick={preserveReadingPosition}>保持位置</button>
   </>;
 }
 function geometry() {
@@ -87,4 +88,28 @@ it('切换个人笔记期间不改阅读位置，切换资料后各自保留阅�
   expect(layout.top).toBe(240);
   view.unmount();
   expect(resizeCallbacks.size).toBe(0);
+});
+
+it('报告整体完成时展示正文开头，展开原文增加高度后仍保持阅读位置', () => {
+  const waiting: ChatMessage[] = [{ ...answer()[0], status: 'waiting' }];
+  const view = render(<Harness messages={waiting} revealCompleted />);
+  const { layout, resize } = geometry();
+  const start = document.querySelector('[data-answer-start]')!;
+  vi.spyOn(start, 'getBoundingClientRect').mockImplementation(() => ({ top: 320 - layout.top }) as DOMRect);
+  view.rerender(<Harness messages={[{ ...waiting[0], status: 'completed' }]} revealCompleted />);
+  expect(layout.top).toBe(320);
+  fireEvent.click(screen.getByRole('button', { name: '回到最新' }));
+  expect(layout.top).toBe(1000);
+  fireEvent.click(screen.getByRole('button', { name: '保持位置' }));
+  layout.height = 2000; resize();
+  expect(layout.top).toBe(1000);
+});
+
+it('报告完成不打断用户正在向上阅读的旧内容', () => {
+  const waiting: ChatMessage[] = [{ ...answer()[0], status: 'waiting' }];
+  const view = render(<Harness messages={waiting} revealCompleted />);
+  const { layout, viewport } = geometry();
+  viewport.scrollTop = 100; fireEvent.scroll(viewport);
+  view.rerender(<Harness messages={[{ ...waiting[0], status: 'completed' }]} revealCompleted />);
+  expect(layout.top).toBe(100);
 });

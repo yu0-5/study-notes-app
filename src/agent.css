@@ -12,18 +12,32 @@
 .agent-steps li { padding: 5px 0; }
 .agent-steps li span { margin-left: 12px; color: #8b7c9d; }
 .agent-steps li p { font-size: 13px; color: #a74661; }
-.agent-report { font-size: 17px; line-height: 1.9; }
-.agent-report h2 { font-size: 23px; line-height: 1.5; margin: 20px 0; }
-.agent-report h3 { font-size: 19px; margin: 24px 0 12px; }
-.agent-report .markdown-preview { padding: 0; border: 0; min-height: 0; font-size: inherit; }
+.agent-report { font-size: 18px; line-height: 1.85; color: #363344; }
+.agent-report h2 { font-size: 24px; line-height: 1.5; margin: 20px 0; }
+.agent-report h3 { font-size: 20px; margin: 24px 0 12px; }
+.agent-report .markdown-preview { padding: 0; border: 0; min-height: 0; font-size: inherit; line-height: inherit; }
+.agent-report .markdown-preview code { font-size: .9em; }
 .agent-badge { display: inline-block; vertical-align: middle; margin-left: 10px; padding: 1px 8px; border-radius: 5px; background: #f2edfc; color: #8169b5; font-size: 12px; font-weight: 400; }
 .agent-citations { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 18px; }
-.agent-citations button { border: 1px solid #e6def5; border-radius: 7px; background: #faf8ff; color: #795caa; font: inherit; font-size: 12px; padding: 4px 9px; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; }
+.agent-citations button { border: 1px solid #e6def5; border-radius: 7px; background: #faf8ff; color: #795caa; font: inherit; font-size: 14px; padding: 5px 10px; cursor: pointer; max-width: 100%; overflow-wrap: anywhere; }
+.agent-citations button[aria-expanded=true] { background: #eee8fc; border-color: #bca9e8; }
 .agent-completed { color: #92879e; font-size: 12px; }
 .agent-limitations { color: #8a7295; font-size: 14px; }
-.agent-citation-view { flex: 0 0 auto; max-height: 32%; overflow: auto; padding: 12px; border: 1px solid #ddd0f3; border-radius: 10px; background: #fcfaff; margin-bottom: 10px; }
-.agent-citation-view > div { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
-.agent-citation-view button { border: 0; background: transparent; font-size: 22px; color: #79608e; cursor: pointer; }
-.agent-citation-view pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; }
+.agent-citation-view { padding: 14px; border: 1px solid #ddd0f3; border-radius: 10px; background: #fcfaff; margin-bottom: 18px; }
+.agent-citation-view > div { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 14px; }
+.agent-citation-view button { border: 0; background: transparent; font-size: 22px; color: #79608e; cursor: pointer; flex-shrink: 0; }
+.agent-citation-view pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 16px; line-height: 1.8; margin: 12px 0; }
+.agent-citation-view .agent-citation-collapse { font-size: 14px; padding: 4px 0; }
+.ai-assistant-panel .assistant-compose-dock { padding-top: 10px; }
+.right-workspace .request-entry--compact .request-composer { padding: 10px 12px; border-radius: 14px; }
+.right-workspace .request-entry--compact textarea { height: 44px; min-height: 44px; max-height: 120px; resize: none; font-size: 16px; line-height: 1.5; }
+.right-workspace .request-entry--compact .request-toolbar { padding-top: 6px; }
+.right-workspace .request-entry--compact .request-submit { min-height: 34px; padding: 6px 10px; }
+.right-workspace .request-entry--compact .request-hint { margin-top: 4px; }
 .agent-run [role=alert] { color: #ad3e60; }
-@media (max-width: 800px) { .agent-report h2 { font-size: 20px; } .agent-report { font-size: 16px; } .agent-scope { font-size: 13px; padding: 4px 0; } }
+@media (max-width: 800px) {
+  .agent-report h2 { font-size: 22px; }
+  .agent-scope { font-size: 13px; padding: 4px 0; }
+  .right-workspace .request-entry--compact textarea { max-height: 88px; }
+  .agent-citation-view { padding: 10px; }
+}

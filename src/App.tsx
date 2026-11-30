@@ -188,7 +188,7 @@ function App() {
               if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || loadError || isReadingFile || isOrganizing) return;
               void chat.send(homeRequest);
               setHomeRequest('');
-              setIsLibraryOpen(true);
+              setIsLibraryOpen(false);
               setActivePanel('ai');
               setView('workspace');
             }}
@@ -241,6 +241,7 @@ function App() {
                 disabled={Boolean(loadError) || isReadingFile || isOrganizing}
                 agent={chat}
                 onImport={handleImportDocument}
+                onRunStart={() => setIsLibraryOpen(false)}
               />
             }
             notesPanel={

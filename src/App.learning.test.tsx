@@ -73,6 +73,25 @@ it('首页开始研读直接得到讲解，不出现中间确认或草稿步骤'
   expect(streamAgent).toHaveBeenCalledOnce();
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
   expect(screen.queryByText('最近一次确认输入')).toBeNull();
+  expect(screen.getByRole('button', { name: '资料' }).getAttribute('aria-expanded')).toBe('false');
+});
+
+it('发送时收起资料栏并压缩追问区，生成期间仍可手动展开资料栏', async () => {
+  let finish!: () => void;
+  vi.mocked(streamAgent).mockImplementationOnce((input, _signal, onEvent) => new Promise(resolve => {
+    finish = () => resolve(finishAgent(input, onEvent));
+  }));
+  openAndWrite();
+  fireEvent.click(screen.getByRole('button', { name: '资料' }));
+  expect(screen.getByRole('button', { name: '资料' }).getAttribute('aria-expanded')).toBe('true');
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+  await waitFor(() => expect(streamAgent).toHaveBeenCalledOnce());
+  expect(screen.getByRole('button', { name: '资料' }).getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByRole('textbox', { name: '学习诉求' }).closest('.request-entry--compact')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: '面试准备' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '资料' }));
+  await act(async () => finish());
+  expect(screen.getByRole('button', { name: '资料' }).getAttribute('aria-expanded')).toBe('true');
 });
 
 it('失败直接显示错误并可重试，不生成个人笔记或切换标签', async () => {
@@ -80,9 +99,11 @@ it('失败直接显示错误并可重试，不生成个人笔记或切换标签'
   openAndWrite(); await send();
   expect(screen.getByRole('alert').textContent).toBe('模型服务不可用');
   expect(screen.getByRole('tab', { name: 'AI 助手' }).getAttribute('aria-selected')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '资料' }));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重试这条回答' })); });
   expect(streamAgent).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
+  expect(screen.getByRole('button', { name: '资料' }).getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value).toBe('用户原有笔记');

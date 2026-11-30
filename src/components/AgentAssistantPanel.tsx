@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { DocumentImporter, StudyDocument } from '../types/document';
 import type { LearningAgent, AgentRecord } from '../hooks/useAgentRun';
 import type { Evidence } from '../../shared/agent';
@@ -21,19 +21,27 @@ function RunSteps({ record }: { record: AgentRecord }) {
   })}</ol></details>;
 }
 
-export function AgentAssistantPanel({ document, documents, agent, disabled, active, onImport }: {
+export function AgentAssistantPanel({ document, documents, agent, disabled, active, onImport, onRunStart }: {
   document: StudyDocument | undefined; documents: StudyDocument[]; agent: LearningAgent;
   disabled: boolean; active: boolean; onImport: DocumentImporter;
+  onRunStart: () => void;
 }) {
-  const [opened, setOpened] = useState<{ sourceId: string; evidence: Evidence } | null>(null);
+  const [opened, setOpened] = useState<{ sourceId: string; recordId: string; sectionId: string; index: number; evidence: Evidence } | null>(null);
   const citation = opened?.sourceId === document?.id ? opened?.evidence : null;
+  const citationId = useId();
+  const citationTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [expandedFor, setExpandedFor] = useState<Record<string, boolean>>({});
   const expanded = expandedFor[document?.id ?? ''] ?? false;
   const scopeRef = useRef<HTMLDetailsElement>(null);
   // 复用按资料保存阅读意图的几何逻辑，不把 Agent 协议塞进聊天消息类型。
   const signals: ChatMessage[] = agent.records.map(r => ({ id: r.id, role: 'assistant', content: '', mode: 'ai', status: r.status === 'completed' ? 'completed' : 'waiting' }));
-  const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend } = useChatScroll(document?.id ?? '', signals, active, expanded ? 0 : Math.max(0, agent.records.length - 10));
+  const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend, preserveReadingPosition } = useChatScroll(document?.id ?? '', signals, active, expanded ? 0 : Math.max(0, agent.records.length - 10), true);
   const visible = expanded ? agent.records : agent.records.slice(-10);
+  function closeCitation() {
+    preserveReadingPosition();
+    setOpened(null);
+    citationTriggerRef.current?.focus({ preventScroll: true });
+  }
   return <section className="ai-assistant-panel" aria-label="AI 学习助手">
     <details className="agent-scope" ref={scopeRef}><summary>本次研读 · {agent.scope.length} 份资料</summary>
       <fieldset disabled={disabled || agent.isReplying}><legend>选择一起研读的资料</legend>{documents.map(d => <label key={d.id}>
@@ -48,32 +56,39 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
         {visible.map(record => <article className="agent-run" data-message-id={record.id} key={record.id}>
           <div className="chat-question"><strong>你</strong><p>{record.goal}</p></div>
           <RunSteps record={record} />
-          {record.report && record.status === 'completed' && <div className="agent-report">
+          {record.report && record.status === 'completed' && <div className="agent-report" data-answer-start>
             <h2>{record.report.title}</h2>
             {record.report.sections.map(section => <section key={section.id}>
               <div data-note-selectable data-note-target={record.primaryDocumentId}><h3>{section.title}{section.basis === 'supplement' && <span className="agent-badge">AI 补充</span>}</h3><MarkdownPreview content={section.markdown} /></div>
-              {section.citations.length > 0 && <div className="agent-citations">{section.citations.map((c, i) => <button type="button" key={`${c.evidenceId}:${i}`} onClick={() => setOpened({ sourceId: document?.id ?? '', evidence: c.evidence })}>
+              {section.citations.length > 0 && <div className="agent-citations">{section.citations.map((c, i) => {
+                const isOpen = Boolean(citation && opened?.recordId === record.id && opened?.sectionId === section.id && opened?.index === i);
+                return <button type="button" key={`${c.evidenceId}:${i}`} aria-expanded={isOpen} aria-controls={isOpen ? citationId : undefined} onClick={event => {
+                  preserveReadingPosition();
+                  citationTriggerRef.current = event.currentTarget;
+                  setOpened(isOpen ? null : { sourceId: document?.id ?? '', recordId: record.id, sectionId: section.id, index: i, evidence: c.evidence });
+                }}>
                 {c.evidence.title} · 第 {c.evidence.lineStart} 行
-              </button>)}</div>}
+              </button>; })}</div>}
+              {citation && opened?.recordId === record.id && opened.sectionId === section.id && <section id={citationId} className="agent-citation-view" aria-label="引用原文">
+                <div><strong>{citation.title} · 第 {citation.lineStart}—{citation.lineEnd} 行</strong><button type="button" onClick={closeCitation} aria-label="关闭引用">×</button></div>
+                {!documents.some(d => d.id === citation.documentId) && <p>来源资料已删除，以下为任务时的原文。</p>}
+                <pre data-note-selectable data-note-target={record.primaryDocumentId}>{citation.text}</pre>
+                <button type="button" className="agent-citation-collapse" onClick={closeCitation}>收起原文</button>
+              </section>}
             </section>)}
             {record.report.limitations.length > 0 && <details className="agent-limitations"><summary>资料边界</summary>{record.report.limitations.map((p, i) => <p key={i}>{p}</p>)}</details>}
             <p className="agent-completed">回答已完成，模型：{record.model ?? 'AI'}</p>
           </div>}
           {record.error && <p role={record.status === 'cancelled' ? 'status' : 'alert'}>{record.error}</p>}
-          {record === agent.records.at(-1) && agent.canRetry && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { void agent.retryLastReply(); }}>重试这条回答</button>}
+          {record === agent.records.at(-1) && agent.canRetry && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { onRunStart(); void agent.retryLastReply(); }}>重试这条回答</button>}
         </article>)}
       </div>
     </div>
-    {citation && <section className="agent-citation-view" aria-label="引用原文">
-      <div><strong>{citation.title} · 第 {citation.lineStart}—{citation.lineEnd} 行 · 任务时原文</strong><button type="button" onClick={() => setOpened(null)} aria-label="关闭引用">×</button></div>
-      {!documents.some(d => d.id === citation.documentId) && <p>来源资料已删除，以下为任务时的原文。</p>}
-      <pre>{citation.text}</pre>
-    </section>}
     <div className="assistant-compose-dock">
-      {showLatest && !citation && <button className="assistant-latest" type="button" onClick={scrollToLatest}>回到最新 ↓</button>}
+      {showLatest && <button className="assistant-latest" type="button" onClick={scrollToLatest}>回到最新 ↓</button>}
       {agent.isReplying && <div className="assistant-reply-status"><span role="status">正在研读《{agent.replyingTo}》…</span><button type="button" onClick={agent.stop}>停止回答</button></div>}
       <LearningRequestComposer key={document?.id ?? 'empty'} value={agent.draft} onChange={agent.changeDraft} disabled={disabled}
-        inputDisabled={!document} onImport={onImport} onSubmit={() => { if (scopeRef.current) scopeRef.current.open = false; void agent.send(); }}
+        compact showSuggestions={agent.records.length === 0} inputDisabled={!document} onImport={onImport} onSubmit={() => { if (scopeRef.current) scopeRef.current.open = false; onRunStart(); void agent.send(); }}
         submitDisabled={!document || agent.isReplying || Boolean(agent.sourceError)} actionLabel="发送" attachmentTitle={document?.title} />
       {agent.sourceError && <p role="alert" className="input-error">{agent.sourceError}</p>}
     </div>

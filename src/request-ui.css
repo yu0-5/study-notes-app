@@ -66,8 +66,8 @@ html:root {
 .home-document svg { color: #8c82ac; width: 18px; height: 18px; }
 .home-document-type { font-size: 11px; color: #a39aad; }
 .home-empty { padding: 25px; font-size: 13px; }
-.workspace { grid-template-columns: minmax(0,1.1fr) minmax(340px,1fr); }
-.workspace--library-open { grid-template-columns: 250px minmax(0,1.1fr) minmax(340px,1fr); }
+.workspace { grid-template-columns: minmax(0,1fr) minmax(360px,1.25fr); }
+.workspace--library-open { grid-template-columns: 250px minmax(0,1fr) minmax(340px,1.25fr); }
 .workspace > .workspace-column { padding: 24px; background: #f6f6fa; }
 .column-title { font-size: 14px; font-weight: 600; }
 .panel.reader { border-radius: 4px; border: 1px solid #e6e5ee; padding: 28px; background: #fff; box-shadow: 0 3px 16px #2a203804; }

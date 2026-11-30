@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { LEARNING_REQUEST_LIMIT } from '../../shared/generation';
 import type { DocumentImporter } from '../types/document';
 
@@ -19,18 +19,38 @@ type Props = {
   actionLabel: string;
   attachmentTitle?: string;
   home?: boolean;
+  compact?: boolean;
+  showSuggestions?: boolean;
 };
 
 export function LearningRequestComposer({
   value, onChange, disabled, onImport, onSubmit, submitDisabled = false,
   actionLabel, attachmentTitle, home = false, inputDisabled = false,
+  compact = false, showSuggestions = true,
 }: Props) {
   const id = useId();
   const fileRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   const importPendingRef = useRef(false);
   const mountedRef = useRef(false);
   const [isImporting, setIsImporting] = useState(false);
   const [importError, setImportError] = useState('');
+  useLayoutEffect(() => {
+    if (!compact) return;
+    const resize = () => {
+      const editor = editorRef.current;
+      // 隐藏的笔记/首页面板没有可测量高度，保留上次尺寸。
+      if (!editor || !editor.clientWidth) return;
+      const style = getComputedStyle(editor);
+      const minimum = parseFloat(style.minHeight) || 44;
+      const maximum = parseFloat(style.maxHeight) || 120;
+      editor.style.height = '0px';
+      editor.style.height = `${Math.max(minimum, Math.min(editor.scrollHeight, maximum))}px`;
+    };
+    resize();
+    window.addEventListener('resize', resize);
+    return () => window.removeEventListener('resize', resize);
+  }, [compact, value]);
   useEffect(() => {
     mountedRef.current = true;
     return () => { mountedRef.current = false; };
@@ -58,13 +78,13 @@ export function LearningRequestComposer({
   }
 
   return (
-    <div className={home ? 'request-entry request-entry--home' : 'request-entry'}>
+    <div className={`request-entry${home ? ' request-entry--home' : ''}${compact ? ' request-entry--compact' : ''}`}>
       <form className="request-composer" onSubmit={(event) => {
         event.preventDefault();
         if (canSubmit && !importPendingRef.current) onSubmit();
       }}>
         <label className="sr-only" htmlFor={id}>学习诉求</label>
-        <textarea id={id} value={value} disabled={controlsDisabled || inputDisabled}
+        <textarea ref={editorRef} id={id} value={value} disabled={controlsDisabled || inputDisabled}
           placeholder={home
             ? '例如：我想准备前端面试，请结合例子讲清楚这份资料里的重点…'
             : '告诉我你想怎么学：从零讲解、结合例子解释，或继续追问…'}
@@ -101,11 +121,11 @@ export function LearningRequestComposer({
           </button>
         </div>
       </form>
-      <div className="request-suggestions" aria-label="学习诉求示例">
+      {showSuggestions && <div className="request-suggestions" aria-label="学习诉求示例">
         {home && <span>快速开始</span>}
         {suggestions.map(([label, prompt]) => <button type="button" key={label} disabled={controlsDisabled || inputDisabled}
           onClick={() => onChange(value.trim() ? `${value.trim()}\n${prompt}` : prompt)}>{label}</button>)}
-      </div>
+      </div>}
       {(tooLong || count > 0) && <p id={`${id}-hint`} className="request-hint">
         {tooLong && `学习诉求不能超过 ${LEARNING_REQUEST_LIMIT} 个字符`}
         {count > 0 && <span className={tooLong ? 'request-count request-count--error' : 'request-count'}>{count} / {LEARNING_REQUEST_LIMIT}</span>}

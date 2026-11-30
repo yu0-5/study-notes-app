@@ -2,9 +2,9 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ChatMessage } from '../types/chat';
 
 const BOTTOM_THRESHOLD = 48;
-type Position = { top: number; following: boolean; lastMessageId?: string };
+type Position = { top: number; following: boolean; lastMessageId?: string; lastStatus?: ChatMessage['status'] };
 
-export function useChatScroll(documentId: string, messages: ChatMessage[], active: boolean, windowStart = 0) {
+export function useChatScroll(documentId: string, messages: ChatMessage[], active: boolean, windowStart = 0, revealCompleted = false) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const positionsRef = useRef(new Map<string, Position>());
@@ -56,12 +56,25 @@ export function useChatScroll(documentId: string, messages: ChatMessage[], activ
       }
       prependAnchorRef.current = null;
     }
-    const lastMessageId = messages.at(-1)?.id;
+    const lastMessage = messages.at(-1);
+    const lastMessageId = lastMessage?.id;
     // 用户发送了新一问，主动带到最新消息；同一回答的流式更新不重置阅读意图。
     if (lastMessageId !== position.lastMessageId) position.following = true;
+    // Agent 报告整体出现时从正文开头读起；已向上阅读旧内容时不抢滚动。
+    if (revealCompleted && viewport && viewport.clientHeight > 0 && position.following
+      && lastMessageId === position.lastMessageId && position.lastStatus === 'waiting' && lastMessage?.status === 'completed') {
+      const message = [...(contentRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])]
+        .find(element => element.dataset.messageId === lastMessageId);
+      const start = message?.querySelector<HTMLElement>('[data-answer-start]');
+      if (start) {
+        position.following = false;
+        viewport.scrollTop += start.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+      }
+    }
     position.lastMessageId = lastMessageId;
+    position.lastStatus = lastMessage?.status;
     syncScroll();
-  }, [active, documentId, getPosition, messages, syncScroll, windowStart]);
+  }, [active, documentId, getPosition, messages, syncScroll, windowStart, revealCompleted]);
 
   function onScroll() {
     const viewport = viewportRef.current;
@@ -84,5 +97,11 @@ export function useChatScroll(documentId: string, messages: ChatMessage[], activ
     prependAnchorRef.current = { documentId, element, top: element.getBoundingClientRect().top };
   }
 
-  return { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend };
+  function preserveReadingPosition() {
+    const position = getPosition();
+    position.following = false;
+    position.top = viewportRef.current?.scrollTop ?? position.top;
+  }
+
+  return { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend, preserveReadingPosition };
 }

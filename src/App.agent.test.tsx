@@ -32,14 +32,19 @@ it('多资料研读引用可核对，查看来源不改变笔记目标，选文�
   expect(await screen.findByRole('heading', { name: '资料对比' })).toBeDefined();
   expect(vi.mocked(streamAgent).mock.calls[0][0].documents).toHaveLength(2);
   fireEvent.click(screen.getByRole('button', { name: '资料 B · 第 1 行' }));
-  expect(within(screen.getByRole('region', { name: '引用原文' })).getByText(source)).toBeDefined();
+  const citation = screen.getByRole('region', { name: '引用原文' });
+  expect(within(citation).getByText(source)).toBeDefined();
+  expect(citation.closest('.chat-messages')).not.toBeNull();
+  expect(screen.getByRole('button', { name: '资料 B · 第 1 行' }).getAttribute('aria-expanded')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: '关闭引用' }));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '资料 B · 第 1 行' }));
+  expect(screen.queryByRole('region', { name: '引用原文' })).toBeNull();
   const original = Range.prototype.getBoundingClientRect;
   Range.prototype.getBoundingClientRect = () => ({ left: 80, bottom: 80, width: 100, height: 20 }) as DOMRect;
   try {
     const target = view.container.querySelector('.agent-report [data-note-selectable] .markdown-preview')!;
     const range = document.createRange(); range.selectNodeContents(target);
-    window.getSelection()?.addRange(range); fireEvent.pointerUp(target);
+    window.getSelection()?.removeAllRanges(); window.getSelection()?.addRange(range); fireEvent.pointerUp(target);
     fireEvent.click(screen.getByRole('button', { name: '＋ 加入笔记' }));
     fireEvent.click(screen.getByRole('button', { name: '查看笔记' }));
     expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value).toContain('A 笔记\n\nContext');
