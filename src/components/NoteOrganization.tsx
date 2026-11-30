@@ -3,9 +3,10 @@ import { streamStudyChat } from '../services/studyChatApi';
 import { createStreamTextBuffer } from '../utils/streamTextBuffer';
 import { MarkdownPreview } from './MarkdownPreview';
 
-export function NoteOrganization({ documentId, title, note, disabled, showOrganize = true, onChange, onResultReady, children }: {
+export function NoteOrganization({ documentId, title, note, disabled, showOrganize = true, onChange, onResultReady, onPendingChange, children }: {
   documentId: string; title: string; note: string; disabled: boolean; onChange: (content: string) => void;
   showOrganize?: boolean;
+  onPendingChange?: (pending: boolean) => void;
   onResultReady?: () => void;
   children?: (view: { controls: ReactNode; result: ReactNode; hasResult: boolean }) => ReactNode;
 }) {
@@ -16,6 +17,7 @@ export function NoteOrganization({ documentId, title, note, disabled, showOrgani
   const [error, setError] = useState('');
   const [candidate, setCandidate] = useState<{ original: string; content: string } | null>(null);
   const [undo, setUndo] = useState<{ original: string; applied: string } | null>(null);
+  useEffect(() => { onPendingChange?.(pending); return () => onPendingChange?.(false); }, [pending, onPendingChange]);
   useEffect(() => () => { const task = taskRef.current; taskRef.current = null; task?.abort(); }, []);
   useEffect(() => {
     if (candidate?.original === note && resultRef.current?.getClientRects().length) {

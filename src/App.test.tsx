@@ -1,15 +1,19 @@
+/// <reference types="node" />
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { streamStudyChat } from './services/studyChatApi';
-vi.mock('./services/studyChatApi', () => ({ streamStudyChat: vi.fn() }));
+import { streamAgent } from './services/agentApi';
+import { finishAgent } from './test/agentFixture';
+import { webcrypto } from 'node:crypto';
+vi.mock('./services/agentApi', () => ({ streamAgent: vi.fn() }));
 
 // 测试真实的 Hook、组件与模拟服务；禁止任何意外的网络/模型请求。
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.mocked(streamStudyChat).mockReset().mockImplementation((_input, signal, onDelta) => new Promise((resolve, reject) => {
+  vi.stubGlobal('crypto', webcrypto);
+  vi.mocked(streamAgent).mockReset().mockImplementation((input, signal, onEvent) => new Promise((resolve, reject) => {
     const abort = () => { clearTimeout(timer); reject(new DOMException('停止', 'AbortError')); };
-    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); onDelta('测试回答'); resolve({ model: 'test-model', content: '测试回答' }); }, 80);
+    const timer = setTimeout(() => { signal.removeEventListener('abort', abort); resolve(finishAgent(input, onEvent)); }, 80);
     signal.addEventListener('abort', abort, { once: true });
   }));
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('此测试禁止网络请求'); }));

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import './App.css';
 import './request-ui.css';
+import './agent.css';
 import { DocumentReader } from './components/DocumentReader';
 import { NoteEditor } from './components/NoteEditor';
 
@@ -9,8 +10,8 @@ import { DocumentLibrary } from './components/DocumentLibrary';
 import { HomePage } from './components/HomePage';
 import { RightWorkspace, type RightPanel } from './components/RightWorkspace';
 import { useWorkspace } from './hooks/useWorkspace';
-import { useStudyChat } from './hooks/useStudyChat';
-import { AiAssistantPanel } from './components/AiAssistantPanel';
+import { useAgentRun } from './hooks/useAgentRun';
+import { AgentAssistantPanel } from './components/AgentAssistantPanel';
 import { SelectionNoteAction } from './components/SelectionNoteAction';
 import { downloadMarkdownNote, type NoteExportResult } from './utils/noteExport';
 
@@ -21,6 +22,7 @@ function App() {
 
     selectedDocument,
     note,
+    notesById,
     loadError,
     saveMessage,
     importMessage,
@@ -33,7 +35,8 @@ function App() {
     saveNotes: handleSaveWorkspace,
   } = useWorkspace();
 
-  const chat = useStudyChat(selectedDocument, Boolean(loadError) || isReadingFile);
+  const [isOrganizing, setIsOrganizing] = useState(false);
+  const chat = useAgentRun(documents, selectedDocument, Boolean(loadError) || isReadingFile || isOrganizing);
 
   const exportDisabledReason = loadError
     ? '读取异常尚未解决，暂时无法导出笔记'
@@ -182,14 +185,14 @@ function App() {
             request={homeRequest}
             onRequestChange={setHomeRequest}
             onStart={() => {
-              if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || loadError || isReadingFile) return;
+              if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || loadError || isReadingFile || isOrganizing) return;
               void chat.send(homeRequest);
               setHomeRequest('');
               setIsLibraryOpen(true);
               setActivePanel('ai');
               setView('workspace');
             }}
-            disabled={isReadingFile || Boolean(loadError) || chat.isReplying}
+            disabled={isReadingFile || Boolean(loadError) || chat.isReplying || isOrganizing}
             message={loadError || chat.sourceError || importMessage}
             onImport={handleImportDocument}
             onOpenDocument={(id) => {
@@ -231,11 +234,12 @@ function App() {
             activePanel={activePanel}
             onPanelChange={setActivePanel}
             aiPanel={
-              <AiAssistantPanel
+              <AgentAssistantPanel
                 document={selectedDocument}
+                documents={documents}
                 active={view === 'workspace' && activePanel === 'ai'}
-                disabled={Boolean(loadError) || isReadingFile}
-                chat={chat}
+                disabled={Boolean(loadError) || isReadingFile || isOrganizing}
+                agent={chat}
                 onImport={handleImportDocument}
               />
             }
@@ -257,18 +261,21 @@ function App() {
                 onSave={handleSaveWorkspace}
                 exportDisabledReason={exportDisabledReason}
                 onExport={handleExportNote}
+                organizeDisabled={chat.isReplying}
+                onOrganizingChange={setIsOrganizing}
               />
             }
           />
         </div>
       </div>
       <SelectionNoteAction key={selectedId} enabled={view === 'workspace' && Boolean(selectedDocument) && !loadError && !isReadingFile}
-        onOpenNotes={() => setActivePanel('notes')}
-        onAppend={(text) => {
-          if (!selectedDocument || loadError || isReadingFile) return { ok: false, message: '当前无法加入笔记' };
-          const content = note.trim() ? `${note}\n\n${text}` : text;
+        onOpenNotes={(targetId) => { if (targetId) selectDocument(targetId); setActivePanel('notes'); }}
+        onAppend={(text, targetId = selectedId) => {
+          if (!documents.some(d => d.id === targetId) || loadError || isReadingFile) return { ok: false, message: '目标资料不存在或当前无法加入笔记' };
+          const targetNote = notesById[targetId] ?? '';
+          const content = targetNote.trim() ? `${targetNote}\n\n${text}` : text;
           if (Array.from(content).length > 20000) return { ok: false, message: '加入后笔记超过 20000 个字符，请先精简笔记' };
-          const ok = updateDocumentNote(selectedId, content);
+          const ok = updateDocumentNote(targetId, content);
           return { ok, message: ok ? '已加入笔记，可继续摘录' : '加入失败，请重试' };
         }} />
     </div>

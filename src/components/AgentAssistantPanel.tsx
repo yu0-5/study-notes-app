@@ -1,0 +1,81 @@
+import { useRef, useState } from 'react';
+import type { DocumentImporter, StudyDocument } from '../types/document';
+import type { LearningAgent, AgentRecord } from '../hooks/useAgentRun';
+import type { Evidence } from '../../shared/agent';
+import { MarkdownPreview } from './MarkdownPreview';
+import { AssistantWelcome } from './AssistantWelcome';
+import { LearningRequestComposer } from './LearningRequestComposer';
+import { useChatScroll } from '../hooks/useChatScroll';
+import type { ChatMessage } from '../types/chat';
+
+function RunSteps({ record }: { record: AgentRecord }) {
+  const steps = record.events.flatMap(e => {
+    const d = e.data;
+    return d.type === 'model_started' || d.type === 'tool_started' ? [d.payload] : [];
+  });
+  if (!steps.length) return record.status === 'running' ? <p role="status">正在准备资料……</p> : null;
+  return <details className="agent-steps"><summary>执行步骤 · {steps.length}</summary><ol>{steps.map(step => {
+    const result = record.events.find(e => (e.data.type === 'model_finished' || e.data.type === 'tool_finished' || e.data.type === 'tool_failed') && e.data.payload.stepId === step.stepId)?.data;
+    return <li key={step.stepId}>{step.label}<span>{result?.type === 'tool_failed' ? '未成功，调整中' : result ? '完成' : record.status === 'running' ? '进行中' : '已结束'}</span>
+      {result?.type === 'tool_failed' && <p>{result.payload.message}</p>}</li>;
+  })}</ol></details>;
+}
+
+export function AgentAssistantPanel({ document, documents, agent, disabled, active, onImport }: {
+  document: StudyDocument | undefined; documents: StudyDocument[]; agent: LearningAgent;
+  disabled: boolean; active: boolean; onImport: DocumentImporter;
+}) {
+  const [opened, setOpened] = useState<{ sourceId: string; evidence: Evidence } | null>(null);
+  const citation = opened?.sourceId === document?.id ? opened?.evidence : null;
+  const [expandedFor, setExpandedFor] = useState<Record<string, boolean>>({});
+  const expanded = expandedFor[document?.id ?? ''] ?? false;
+  const scopeRef = useRef<HTMLDetailsElement>(null);
+  // 复用按资料保存阅读意图的几何逻辑，不把 Agent 协议塞进聊天消息类型。
+  const signals: ChatMessage[] = agent.records.map(r => ({ id: r.id, role: 'assistant', content: '', mode: 'ai', status: r.status === 'completed' ? 'completed' : 'waiting' }));
+  const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend } = useChatScroll(document?.id ?? '', signals, active, expanded ? 0 : Math.max(0, agent.records.length - 10));
+  const visible = expanded ? agent.records : agent.records.slice(-10);
+  return <section className="ai-assistant-panel" aria-label="AI 学习助手">
+    <details className="agent-scope" ref={scopeRef}><summary>本次研读 · {agent.scope.length} 份资料</summary>
+      <fieldset disabled={disabled || agent.isReplying}><legend>选择一起研读的资料</legend>{documents.map(d => <label key={d.id}>
+        <input type="checkbox" checked={agent.scope.some(s => s.id === d.id)} disabled={d.id === document?.id}
+          onChange={() => agent.toggleDocument(d.id)} />{d.title}{d.id === document?.id ? '（当前资料）' : ''}
+      </label>)}</fieldset><p>选定文本会用于本次 AI 研读；讲解与引用不会自动写入笔记。</p>
+    </details>
+    <div className="chat-messages" aria-label="对话记录" tabIndex={0} ref={viewportRef} onScroll={onScroll}>
+      <div className="chat-messages-content" ref={contentRef}>
+        {agent.records.length > 10 && <button type="button" className="assistant-retry" onClick={() => { if (expanded) scrollToLatest(); else prepareForPrepend(); setExpandedFor(prev => ({ ...prev, [document?.id ?? '']: !expanded })); }}>{expanded ? '收起较早任务' : '查看更早任务'}</button>}
+        {!agent.records.length && <AssistantWelcome />}
+        {visible.map(record => <article className="agent-run" data-message-id={record.id} key={record.id}>
+          <div className="chat-question"><strong>你</strong><p>{record.goal}</p></div>
+          <RunSteps record={record} />
+          {record.report && record.status === 'completed' && <div className="agent-report">
+            <h2>{record.report.title}</h2>
+            {record.report.sections.map(section => <section key={section.id}>
+              <div data-note-selectable data-note-target={record.primaryDocumentId}><h3>{section.title}{section.basis === 'supplement' && <span className="agent-badge">AI 补充</span>}</h3><MarkdownPreview content={section.markdown} /></div>
+              {section.citations.length > 0 && <div className="agent-citations">{section.citations.map((c, i) => <button type="button" key={`${c.evidenceId}:${i}`} onClick={() => setOpened({ sourceId: document?.id ?? '', evidence: c.evidence })}>
+                {c.evidence.title} · 第 {c.evidence.lineStart} 行
+              </button>)}</div>}
+            </section>)}
+            {record.report.limitations.length > 0 && <details className="agent-limitations"><summary>资料边界</summary>{record.report.limitations.map((p, i) => <p key={i}>{p}</p>)}</details>}
+            <p className="agent-completed">回答已完成，模型：{record.model ?? 'AI'}</p>
+          </div>}
+          {record.error && <p role={record.status === 'cancelled' ? 'status' : 'alert'}>{record.error}</p>}
+          {record === agent.records.at(-1) && agent.canRetry && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { void agent.retryLastReply(); }}>重试这条回答</button>}
+        </article>)}
+      </div>
+    </div>
+    {citation && <section className="agent-citation-view" aria-label="引用原文">
+      <div><strong>{citation.title} · 第 {citation.lineStart}—{citation.lineEnd} 行 · 任务时原文</strong><button type="button" onClick={() => setOpened(null)} aria-label="关闭引用">×</button></div>
+      {!documents.some(d => d.id === citation.documentId) && <p>来源资料已删除，以下为任务时的原文。</p>}
+      <pre>{citation.text}</pre>
+    </section>}
+    <div className="assistant-compose-dock">
+      {showLatest && !citation && <button className="assistant-latest" type="button" onClick={scrollToLatest}>回到最新 ↓</button>}
+      {agent.isReplying && <div className="assistant-reply-status"><span role="status">正在研读《{agent.replyingTo}》…</span><button type="button" onClick={agent.stop}>停止回答</button></div>}
+      <LearningRequestComposer key={document?.id ?? 'empty'} value={agent.draft} onChange={agent.changeDraft} disabled={disabled}
+        inputDisabled={!document} onImport={onImport} onSubmit={() => { if (scopeRef.current) scopeRef.current.open = false; void agent.send(); }}
+        submitDisabled={!document || agent.isReplying || Boolean(agent.sourceError)} actionLabel="发送" attachmentTitle={document?.title} />
+      {agent.sourceError && <p role="alert" className="input-error">{agent.sourceError}</p>}
+    </div>
+  </section>;
+}

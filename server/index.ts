@@ -11,6 +11,7 @@ import { createStudyChatRouter } from './routes/studyChat.js';
 import { noteOrganizationSchema, streamOrganizeNotes } from './services/organizeNotes.js';
 import { streamStudyChat } from './services/studyChat.js';
 import { jsonBodyParser } from './middleware/jsonBody.js';
+import { createAgentRouter } from './routes/agentRuns.js';
 
 const envPath = new URL('../.env', import.meta.url);
 
@@ -98,6 +99,7 @@ app.use(createStudyChatRouter({
 }));
 app.use(createStudyChatRouter({ path: '/api/notes/organize/stream', schema: noteOrganizationSchema,
   stream: streamOrganizeNotes, acquire: acquireModelTask }));
+app.use(createAgentRouter({ acquire: acquireModelTask }));
 
 app.post('/api/generations', async (request, response) => { 
   const body : unknown = request.body;

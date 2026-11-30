@@ -1,0 +1,79 @@
+import { useEffect, useRef, useState } from 'react';
+import { streamAgent } from '../services/agentApi';
+import { agentScopeError, createAgentInput } from '../utils/agentInput';
+import type { StudyDocument } from '../types/document';
+import type { AgentEvent, AgentRunRequest, RunStatus, StudyReport } from '../../shared/agent';
+
+export type AgentRecord = { id: string; primaryDocumentId: string; scopeIds: string[]; goal: string; status: RunStatus;
+  events: AgentEvent[]; report?: StudyReport; error?: string; input?: AgentRunRequest; model?: string };
+type Active = { id: string; sourceId: string; scopeIds: string[]; controller: AbortController };
+export function useAgentRun(documents: StudyDocument[], selected: StudyDocument | undefined, disabled: boolean) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [scopes, setScopes] = useState<Record<string, string[]>>({});
+  const [records, setRecords] = useState<Record<string, AgentRecord[]>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const activeRef = useRef<Active | null>(null);
+  const id = selected?.id ?? '';
+  const scope = documents.filter(d => d.id === id || (scopes[id] ?? []).includes(d.id));
+  const sourceError = selected ? agentScopeError(scope) : '';
+  useEffect(() => () => { const task = activeRef.current; activeRef.current = null; task?.controller.abort(); }, []);
+
+  function update(source: string, recordId: string, change: (r: AgentRecord) => AgentRecord) {
+    setRecords(prev => !prev[source]?.some(r => r.id === recordId) ? prev : {
+      ...prev, [source]: prev[source].map(r => r.id === recordId ? change(r) : r),
+    });
+  }
+  async function launch(goal: string, original?: AgentRunRequest) {
+    if (!selected || disabled || activeRef.current || (!original && sourceError) || !goal.trim() || Array.from(goal.trim()).length > 4000) return;
+    const sourceId = original?.primaryDocumentId ?? selected.id;
+    const recordId = crypto.randomUUID();
+    const task: Active = { id: recordId, sourceId, scopeIds: original?.documents.map(d => d.id) ?? scope.map(d => d.id), controller: new AbortController() };
+    activeRef.current = task; setBusy(selected.title);
+    const record: AgentRecord = { id: recordId, primaryDocumentId: sourceId, scopeIds: task.scopeIds, goal: goal.trim(), status: 'running', events: [] };
+    setRecords(prev => ({ ...prev, [sourceId]: [...(prev[sourceId] ?? []).map(r => ({ ...r, input: undefined })), record] }));
+    if (!original) setDrafts(prev => ({ ...prev, [sourceId]: '' }));
+    try {
+      const previous = (records[sourceId] ?? []).filter((r): r is AgentRecord & { report: StudyReport } => r.status === 'completed' && Boolean(r.report));
+      const input = original ? { ...original, requestId: crypto.randomUUID() } : await createAgentInput(sourceId, scope, goal, previous);
+      if (activeRef.current !== task) return;
+      task.controller.signal.throwIfAborted();
+      update(sourceId, recordId, r => ({ ...r, input }));
+      const report = await streamAgent(input, task.controller.signal, event => {
+        if (activeRef.current !== task || task.controller.signal.aborted) return;
+        // 收到终结事件后仍等待传输完整结束，再正式提交报告。
+        update(sourceId, recordId, r => ({ ...r, events: [...r.events, event],
+          model: event.data.type === 'run_completed' ? event.data.payload.model : r.model }));
+      });
+      task.controller.signal.throwIfAborted();
+      if (activeRef.current === task) update(sourceId, recordId, r => ({ ...r, status: 'completed', report, input: undefined }));
+    } catch (error) {
+      if (activeRef.current === task) update(sourceId, recordId, r => ({ ...r,
+        status: r.events.some(e => e.data.type === 'run_budget_exhausted') ? 'budget_exhausted' : 'failed',
+        error: error instanceof Error ? error.message : '研读失败，请重试' }));
+    } finally { if (activeRef.current === task) { activeRef.current = null; setBusy(null); } }
+  }
+  function stop() {
+    const task = activeRef.current; if (!task) return;
+    activeRef.current = null; task.controller.abort(); setBusy(null);
+    update(task.sourceId, task.id, r => ({ ...r, status: 'cancelled', error: '已停止研读，笔记未修改' }));
+  }
+  function clearDocument(documentId: string) {
+    if (activeRef.current?.scopeIds.includes(documentId)) stop();
+    setRecords(prev => { const next = { ...prev }; delete next[documentId]; return next; });
+    setDrafts(prev => { const next = { ...prev }; delete next[documentId]; return next; });
+    setScopes(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== documentId).map(([key, ids]) => [key, ids.filter(x => x !== documentId)])));
+  }
+  const current = records[id] ?? []; const last = current.at(-1);
+  return { draft: drafts[id] ?? '', records: current, scope, sourceError, isReplying: busy !== null, replyingTo: busy,
+    changeDraft: (text: string, target = selected?.id) => { if (target) setDrafts(prev => ({ ...prev, [target]: text })); },
+    toggleDocument: (documentId: string) => {
+      if (!selected || documentId === id || busy) return;
+      setScopes(prev => { const ids = prev[id] ?? []; return { ...prev, [id]: ids.includes(documentId) ? ids.filter(x => x !== documentId) : [...ids, documentId] }; });
+    },
+    send: (goal = drafts[id] ?? '') => launch(goal), stop, clearDocument,
+    retryLastReply: () => last?.input && last.status !== 'completed' && documents.some(d => d.id === last.primaryDocumentId) &&
+      last.scopeIds.every(scopeId => documents.some(d => d.id === scopeId)) ? launch(last.goal, last.input) : Promise.resolve(),
+    canRetry: Boolean(last?.input && last.status !== 'completed' && last.scopeIds.every(scopeId => documents.some(d => d.id === scopeId))),
+  };
+}
+export type LearningAgent = ReturnType<typeof useAgentRun>;

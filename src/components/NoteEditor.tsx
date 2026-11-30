@@ -15,6 +15,8 @@ type NoteEditorProps = {
   onSave: () => void;
   exportDisabledReason: string;
   onExport: () => NoteExportResult;
+  organizeDisabled?: boolean;
+  onOrganizingChange?: (pending: boolean) => void;
 };
 
 type ExportFeedback = {
@@ -35,6 +37,8 @@ export function NoteEditor({
   onSave,
   exportDisabledReason,
   onExport,
+  organizeDisabled = false,
+  onOrganizingChange,
 }: NoteEditorProps) {
   const [isNotesPage, setIsNotesPage] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<ExportFeedback | null>(null);
@@ -77,7 +81,8 @@ export function NoteEditor({
               </button>
             </div>
             <NoteOrganization key={documentId ?? 'empty'} documentId={documentId ?? ''} title={documentTitle}
-              note={note} disabled={editDisabled || saveDisabled || !documentId} showOrganize={!isNotesPage} onChange={onNoteChange}
+              note={note} disabled={editDisabled || saveDisabled || organizeDisabled || !documentId} showOrganize={!isNotesPage} onChange={onNoteChange}
+              onPendingChange={onOrganizingChange}
               onResultReady={() => setIsNotesPage(true)}>
               {({ controls, result, hasResult }) => <>
             <div className="note-edit-page" hidden={isNotesPage}>

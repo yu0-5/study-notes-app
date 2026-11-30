@@ -1,14 +1,17 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+/// <reference types="node" />
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
-import { streamStudyChat } from './services/studyChatApi';
+import { streamAgent } from './services/agentApi';
+import { finishAgent } from './test/agentFixture';
+import { webcrypto } from 'node:crypto';
 
-vi.mock('./services/studyChatApi', () => ({ streamStudyChat: vi.fn() }));
+vi.mock('./services/agentApi', () => ({ streamAgent: vi.fn() }));
 const source = '# 学习资料\n' + '原文内容。'.repeat(3700);
-const explanation = '## 核心原理\n\n这是针对文件的讲解，先理解再整理。';
 const request = '请从零解释文件里的知识，结合生活例子并给出场景题答案。';
 
 beforeEach(() => {
+  vi.stubGlobal('crypto', webcrypto);
   localStorage.clear();
   localStorage.setItem('study-workspace-v1', JSON.stringify({
     documents: [
@@ -16,12 +19,9 @@ beforeEach(() => {
       { id: 'b', projectId: 'project-default', title: '资料 B', content: 'B 正文', format: 'text' },
     ], notes: { a: '用户原有笔记' },
   }));
-  vi.mocked(streamStudyChat).mockReset().mockImplementation(async (_input, _signal, delta) => {
-    delta(explanation);
-    return { model: 'test-model', content: explanation };
-  });
+  vi.mocked(streamAgent).mockReset().mockImplementation(async (input, _signal, onEvent) => finishAgent(input, onEvent));
 });
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 function openAndWrite() {
   render(<App />);
@@ -29,18 +29,21 @@ function openAndWrite() {
   fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), { target: { value: request } });
 }
 async function send() {
+  const previousCalls = vi.mocked(streamAgent).mock.calls.length;
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+  await waitFor(() => expect(streamAgent).toHaveBeenCalledTimes(previousCalls + 1));
+  await waitFor(() => expect(screen.queryByRole('button', { name: '停止回答' })).toBeNull());
 }
 
-it('直接发送整个长文件及诉求，讲解留在 AI 助手，个人笔记只有用户自行编辑的内容', async () => {
+it('发送原文快照给 Agent，讲解与个人笔记分离，追问携带有界历史', async () => {
   openAndWrite();
   expect(screen.queryByText('原文范围')).toBeNull();
   expect(screen.queryByRole('button', { name: '生成笔记' })).toBeNull();
   expect(screen.queryByRole('button', { name: '确认本次生成输入' })).toBeNull();
   await send();
-  expect(streamStudyChat).toHaveBeenCalledOnce();
-  expect(vi.mocked(streamStudyChat).mock.calls[0][0]).toMatchObject({
-    documentId: 'a', sourceText: source, question: request, history: [],
+  expect(streamAgent).toHaveBeenCalledOnce();
+  expect(vi.mocked(streamAgent).mock.calls[0][0]).toMatchObject({
+    primaryDocumentId: 'a', documents: [expect.objectContaining({ id: 'a', normalizedContent: source })], goal: request, history: [],
   });
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
   expect(screen.getByRole('tab', { name: 'AI 助手' }).getAttribute('aria-selected')).toBe('true');
@@ -57,7 +60,7 @@ it('直接发送整个长文件及诉求，讲解留在 AI 助手，个人笔记
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
   fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), { target: { value: '继续解释第二个知识点' } });
   await send();
-  expect(vi.mocked(streamStudyChat).mock.calls[1][0].history).toEqual([{ question: request, answer: explanation }]);
+  expect(vi.mocked(streamAgent).mock.calls[1][0].history).toEqual([expect.objectContaining({ question: request, answer: expect.stringContaining('针对文件') })]);
   fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));
   expect((screen.getByRole('textbox', { name: '我的笔记' }) as HTMLTextAreaElement).value).toBe('我理解后的重点：状态驱动界面。');
@@ -67,18 +70,18 @@ it('首页开始研读直接得到讲解，不出现中间确认或草稿步骤'
   render(<App />);
   fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), { target: { value: request } });
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开始研读' })); });
-  expect(streamStudyChat).toHaveBeenCalledOnce();
+  expect(streamAgent).toHaveBeenCalledOnce();
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
   expect(screen.queryByText('最近一次确认输入')).toBeNull();
 });
 
 it('失败直接显示错误并可重试，不生成个人笔记或切换标签', async () => {
-  vi.mocked(streamStudyChat).mockRejectedValueOnce(new Error('模型服务不可用'));
+  vi.mocked(streamAgent).mockRejectedValueOnce(new Error('模型服务不可用'));
   openAndWrite(); await send();
   expect(screen.getByRole('alert').textContent).toBe('模型服务不可用');
   expect(screen.getByRole('tab', { name: 'AI 助手' }).getAttribute('aria-selected')).toBe('true');
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重试这条回答' })); });
-  expect(streamStudyChat).toHaveBeenCalledTimes(2);
+  expect(streamAgent).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
   fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));

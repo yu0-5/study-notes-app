@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { createDeepSeekStreamParser } from './deepSeekStreamParser.js';
 
 export type ModelMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+export type ModelToolCall = { id: string; type: 'function'; function: { name: string; arguments: string } };
+export type CompletionMessage = ModelMessage | { role: 'assistant'; content: string | null; tool_calls: ModelToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
 export type DeepSeekStreamEvent =
   | { type: 'delta'; text: string }
   | { type: 'done'; model: string; content: string };
@@ -14,7 +17,8 @@ const modelConfigSchema = z.object({
 });
 
 export async function requestDeepSeekCompletion(
-  messages: ModelMessage[], signal: AbortSignal, stream: boolean,
+  messages: CompletionMessage[], signal: AbortSignal, stream: boolean,
+  options: { tools?: unknown[]; maxTokens?: number } = {},
 ): Promise<Response> {
   const result = modelConfigSchema.safeParse({
     MODEL_API_KEY: env.MODEL_API_KEY,
@@ -27,7 +31,8 @@ export async function requestDeepSeekCompletion(
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.MODEL_API_KEY}` },
     body: JSON.stringify({ model: config.MODEL_NAME, messages,
-      thinking: { type: 'disabled' }, stream, max_tokens: 3000 }),
+      thinking: { type: 'disabled' }, stream, max_tokens: options.maxTokens ?? 3000,
+      ...(options.tools ? { tools: options.tools, tool_choice: 'auto', stream_options: { include_usage: true } } : {}) }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
   });
   if (!response.ok) {

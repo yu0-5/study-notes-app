@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 
 type Result = { ok: boolean; message: string };
 export function SelectionNoteAction({ enabled, onAppend, onOpenNotes }: {
-  enabled: boolean; onAppend: (text: string) => Result; onOpenNotes: () => void;
+  enabled: boolean; onAppend: (text: string, targetId?: string) => Result; onOpenNotes: (targetId?: string) => void;
 }) {
-  const [selection, setSelection] = useState<{ text: string; x: number; y: number } | null>(null);
-  const [feedback, setFeedback] = useState<Result | null>(null);
+  const [selection, setSelection] = useState<{ text: string; x: number; y: number; targetId?: string } | null>(null);
+  const [feedback, setFeedback] = useState<(Result & { targetId?: string }) | null>(null);
   useEffect(() => {
     if (!enabled) return;
     function readSelection() {
@@ -21,7 +21,7 @@ export function SelectionNoteAction({ enabled, onAppend, onOpenNotes }: {
       }
       const rect = range.getBoundingClientRect();
       if (!rect.width && !rect.height) { setSelection(null); return; }
-      setSelection({ text, x: Math.max(8, Math.min(rect.left, window.innerWidth - 125)),
+      setSelection({ text, targetId: source.getAttribute('data-note-target') ?? undefined, x: Math.max(8, Math.min(rect.left, window.innerWidth - 125)),
         y: Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 48)) });
     }
     document.addEventListener('pointerup', readSelection);
@@ -41,12 +41,12 @@ export function SelectionNoteAction({ enabled, onAppend, onOpenNotes }: {
     {enabled && selection && <button className="selection-note-action" type="button"
       style={{ left: selection.x, top: selection.y }} onPointerDown={(event) => event.preventDefault()}
       onClick={() => {
-        const result = onAppend(selection.text); setFeedback(result);
+        const result = onAppend(selection.text, selection.targetId); setFeedback({ ...result, targetId: selection.targetId });
         if (result.ok) { window.getSelection()?.removeAllRanges(); setSelection(null); }
       }}>＋ 加入笔记</button>}
     {enabled && feedback && <div className="note-excerpt-feedback" role={feedback.ok ? 'status' : 'alert'}>
       <span>{feedback.message}</span>
-      {feedback.ok && <button type="button" onClick={() => { onOpenNotes(); setFeedback(null); }}>查看笔记</button>}
+      {feedback.ok && <button type="button" onClick={() => { onOpenNotes(feedback.targetId); setFeedback(null); }}>查看笔记</button>}
       <button type="button" aria-label="关闭摘录提示" onClick={() => setFeedback(null)}>×</button>
     </div>}
   </>;
