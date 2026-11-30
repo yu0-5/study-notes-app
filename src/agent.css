@@ -1,4 +1,6 @@
-.agent-scope { flex: 0 0 auto; border-bottom: 1px solid #eee8f6; padding-bottom: 10px; color: #74628e; font-size: 14px; }
+.agent-context-bar { display: flex; align-items: flex-start; gap: 8px; flex: 0 0 auto; border-bottom: 1px solid #eee8f6; padding-bottom: 8px; }
+.agent-context-bar .assistant-latest { position: static; flex-shrink: 0; padding: 3px 8px; box-shadow: none; white-space: nowrap; }
+.agent-scope { flex: 1; min-width: 0; color: #74628e; font-size: 14px; }
 .agent-scope summary,.agent-steps summary,.agent-limitations summary { cursor: pointer; }
 .agent-scope fieldset { border: 0; padding: 8px 0; max-height: 160px; overflow: auto; }
 .agent-scope legend { font-weight: 600; }
@@ -37,7 +39,7 @@
 .agent-run [role=alert] { color: #ad3e60; }
 @media (max-width: 800px) {
   .agent-report h2 { font-size: 22px; }
-  .agent-scope { font-size: 13px; padding: 4px 0; }
+  .agent-scope { font-size: 13px; }
   .right-workspace .request-entry--compact textarea { max-height: 88px; }
   .agent-citation-view { padding: 10px; }
 }

@@ -48,8 +48,17 @@ export function LearningRequestComposer({
       editor.style.height = `${Math.max(minimum, Math.min(editor.scrollHeight, maximum))}px`;
     };
     resize();
+    let lastWidth = editorRef.current?.clientWidth;
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      const width = editorRef.current?.clientWidth;
+      // 只响应宽度变化，避免设置高度再次触发观察回调的循环。
+      if (width === lastWidth) return;
+      lastWidth = width;
+      resize();
+    });
+    if (editorRef.current) observer?.observe(editorRef.current);
     window.addEventListener('resize', resize);
-    return () => window.removeEventListener('resize', resize);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', resize); };
   }, [compact, value]);
   useEffect(() => {
     mountedRef.current = true;

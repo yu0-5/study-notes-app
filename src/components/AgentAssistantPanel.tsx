@@ -43,12 +43,15 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
     citationTriggerRef.current?.focus({ preventScroll: true });
   }
   return <section className="ai-assistant-panel" aria-label="AI 学习助手">
+    <div className="agent-context-bar">
     <details className="agent-scope" ref={scopeRef}><summary>本次研读 · {agent.scope.length} 份资料</summary>
       <fieldset disabled={disabled || agent.isReplying}><legend>选择一起研读的资料</legend>{documents.map(d => <label key={d.id}>
         <input type="checkbox" checked={agent.scope.some(s => s.id === d.id)} disabled={d.id === document?.id}
           onChange={() => agent.toggleDocument(d.id)} />{d.title}{d.id === document?.id ? '（当前资料）' : ''}
       </label>)}</fieldset><p>选定文本会用于本次 AI 研读；讲解与引用不会自动写入笔记。</p>
     </details>
+    {showLatest && <button className="assistant-latest" type="button" onClick={scrollToLatest}>回到最新 ↓</button>}
+    </div>
     <div className="chat-messages" aria-label="对话记录" tabIndex={0} ref={viewportRef} onScroll={onScroll}>
       <div className="chat-messages-content" ref={contentRef}>
         {agent.records.length > 10 && <button type="button" className="assistant-retry" onClick={() => { if (expanded) scrollToLatest(); else prepareForPrepend(); setExpandedFor(prev => ({ ...prev, [document?.id ?? '']: !expanded })); }}>{expanded ? '收起较早任务' : '查看更早任务'}</button>}
@@ -85,7 +88,6 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
       </div>
     </div>
     <div className="assistant-compose-dock">
-      {showLatest && <button className="assistant-latest" type="button" onClick={scrollToLatest}>回到最新 ↓</button>}
       {agent.isReplying && <div className="assistant-reply-status"><span role="status">正在研读《{agent.replyingTo}》…</span><button type="button" onClick={agent.stop}>停止回答</button></div>}
       <LearningRequestComposer key={document?.id ?? 'empty'} value={agent.draft} onChange={agent.changeDraft} disabled={disabled}
         compact showSuggestions={agent.records.length === 0} inputDisabled={!document} onImport={onImport} onSubmit={() => { if (scopeRef.current) scopeRef.current.open = false; onRunStart(); void agent.send(); }}
