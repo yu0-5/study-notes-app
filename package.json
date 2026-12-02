@@ -11,6 +11,7 @@
     "dev:server": "tsx watch server/index.ts",
     "test": "vitest run && npm run test:parsers",
     "test:watch": "vitest",
+    "eval:retrieval": "tsx server/scripts/evaluateRetrieval.ts",
     "test:parsers": "tsx server/scripts/checkSseParser.ts && tsx server/scripts/checkDeepSeekStreamParser.ts",
     "check": "npm run lint && npm test && npm run build"
   },

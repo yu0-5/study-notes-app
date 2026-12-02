@@ -28,6 +28,26 @@ async function withServer(model: AgentModel, test: (url: string, locked: () => b
 }
 const post = (url: string, body: unknown = input, signal?: AbortSignal) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
 
+it('章节工具经过 HTTP/SSE 前端引用校验，最终报告携带真实原文快照', async () => {
+  let round = 0;
+  await withServer(async messages => {
+    round++; const result = JSON.parse(messages.findLast(m => m.role === 'tool')?.content ?? '{}');
+    const name = round === 1 ? 'get_document_outline' : round === 2 ? 'read_section' : 'submit_report';
+    const args = round === 1 ? { documentId: 'a' } : round === 2 ? { sectionId: result.items[0].sectionId }
+      : { title: '章节导学', sections: [{ id: 's', title: '核心结论', markdown: '由公共父组件管理状态。', basis: 'source',
+        citations: [{ evidenceId: result.passages[0].evidenceId, quote: text }] }], limitations: [] };
+    return { model: 'fixture', content: '', outputTokens: 20, toolCalls: [{ id: `section-${round}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] };
+  }, async (_url, locked) => {
+    const events: AgentEvent[] = [];
+    const report = await streamAgent(input, new AbortController().signal, e => events.push(e));
+    expect(report.sections[0].citations[0].evidence.text).toBe(text);
+    expect(events.filter(e => e.data.type === 'tool_started').map(e => e.data.payload)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: '查看资料章节结构' }), expect.objectContaining({ label: '阅读相关章节' }),
+    ]));
+    expect(events.at(-1)?.data.type).toBe('run_completed'); expect(locked()).toBe(false);
+  });
+});
+
 it('真实 HTTP + Runtime + 工具 + 前端消费者完整闭环，依据只能来自实际读取', async () => {
   let round = 0;
   await withServer(async messages => {

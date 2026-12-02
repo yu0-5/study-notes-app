@@ -9,8 +9,11 @@ React / TypeScript / Express 的本地资料学习项目，现已加入受限工
 - 浏览器内导入严格 UTF-8 TXT / Markdown，单文件不超过 1 MiB，拒绝空文件、异常编码与 NUL 内容。导入时不上传原文件。
 - 上传后进入资料库、原文、AI 助手三栏，资料库可收起。助手顶部“本次研读”可选择当前资料之外的参考材料。
 - 一次最多 5 份、合计 50,000 个 Unicode 码点；目标最多 4,000 码点。发送时选定文本快照提交给后端，初轮模型只得到目录与目标，通过工具读取需要的片段。
-- 工具为 `list_documents`、`search_documents`、`read_passage`、`submit_report`，全部只读或提交内存报告。模型不执行任意代码，不自动修改个人笔记。
+- 工具为 `list_documents`、`get_document_outline`、`read_section`、`search_documents`、`read_passage`、`submit_report`，全部只读或提交内存报告。整体导学先查看章节目录，局部答疑按需搜索。模型不执行任意代码，不自动修改个人笔记。
 - 后端用 SHA-256 校验资料版本，稳定分段并保留原文范围。搜索使用确定性关键词与中文双字匹配，允许模型根据实际结果改查询；未使用向量数据库。
+- Markdown 识别 ATX 标题层级与围栏代码；短代码块整体保留，超长或未闭合代码标记 `partialCode`。TXT 以全文章节导航，不把井号识别为标题。Setext 标题暂不支持。
+- 目录和章节正文分别分页，返回 `nextCursor`；章节读取仅包含自身正文，不自动包含子章节。目录不登记已读证据，只有实际返回的正文可引用。章节 ID 绑定资料身份和版本。
+- 搜索按正文和章节标题匹配，不把文件标题当作所有片段的相关依据；同分按资料及原文顺序返回。关键词检索仍可能漏召回，同义理解不是已实现能力。
 - 报告引用只能来自本次真正读取过的原文，检查版本与精确引文。点击引用查看任务时的原文及行号，通用知识单独标记 AI 补充。来源存在不证明结论语义完全正确。
 - 执行步骤实时推送，工具调用参数支持跨流分片聚合，完整校验后才执行；最终结构化报告经校验后整体展示，不是逐字流式展示最终报告。
 - 按主资料隔离草稿与任务结果；默认最近 10 个任务可展开。最近两份成功报告可作为下一问历史，合计最多 12,000 码点并标记省略；完整记录仍在页面内存。
@@ -82,6 +85,7 @@ npm.cmd run dev -- --host 127.0.0.1
 ```text
 shared/agent.ts                     输入、事件、引用与报告 Zod 契约
 shared/sse.ts                       共用 UTF-8 / SSE 分帧
+server/agent/documentIndex.ts        ATX 标题层级、代码围栏与原文片段索引
 server/agent/corpus.ts               快照版本、分段与确定性检索
 server/agent/tools.ts                白名单工具、参数及引用检查
 server/agent/modelAdapter.ts         模型工具调用流解析
@@ -100,9 +104,12 @@ src/components/NoteOrganization.tsx  整理候选、过期保护与条件撤销
 
 ```powershell
 npm.cmd run check
+npm.cmd run eval:retrieval
 ```
 
 包含 ESLint、Vitest、两份 SSE/模型流解析脚本、TypeScript 与生产构建。GitHub Actions 在 push 和 pull request 执行 npm ci 和 npm run check，具体远程结果以 Actions 页面为准。
+
+`eval:retrieval` 输出 12 个固定离线检索案例的 JSON 结果（同一案例集也由 Vitest 在 CI 执行）。覆盖中文、英文、混合查询、代码标识符、标题误匹配及无答案；另有章节结构、分页、代码边界、长资料和真实本机 HTTP/SSE 回归。它是可复现的初始定位基线，不代表真实模型任务完成率或相对旧版的收益。真实模型长资料评测仍需独立授权与费用预算。
 
 新增回归覆盖工具自主选择与结果回传、版本与引用、参数分片、预算、真实本地 HTTP 取消、SSE 异常、迟到回调、多资料选择与笔记归档；原存储、整理、导出与历史聊天测试保留。测试使用可控上游，不调用付费模型。
 
