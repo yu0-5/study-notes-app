@@ -1,111 +1,49 @@
 import { useEffect, useId, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
-export type RightPanel = 'ai' | 'notes';
+const tabs = ['ai', 'notes', 'quiz'] as const;
+export type RightPanel = typeof tabs[number];
+const labels = { ai: 'AI 助手', notes: '我的笔记', quiz: '随堂测验' };
 
 type RightWorkspaceProps = {
   activePanel: RightPanel;
   onPanelChange: (panel: RightPanel) => void;
   aiPanel: ReactNode;
   notesPanel: ReactNode;
+  quizPanel: ReactNode;
 };
 
-export function RightWorkspace({
-  activePanel,
-  onPanelChange,
-  aiPanel,
-  notesPanel,
-}: RightWorkspaceProps) {
+export function RightWorkspace({ activePanel, onPanelChange, aiPanel, notesPanel, quizPanel }: RightWorkspaceProps) {
   const id = useId();
-  const aiTabRef = useRef<HTMLButtonElement>(null);
-  const notesTabRef = useRef<HTMLButtonElement>(null);
-  const previousPanelRef = useRef(activePanel);
-
-  // 面板切换后同步焦点，避免焦点留在隐藏内容中。
+  const panels = { ai: aiPanel, notes: notesPanel, quiz: quizPanel };
+  const tabList = useRef<HTMLDivElement>(null);
+  const previousPanel = useRef(activePanel);
   useEffect(() => {
-    if (previousPanelRef.current === activePanel) {
-      return;
+    if (previousPanel.current !== activePanel) {
+      previousPanel.current = activePanel;
+      tabList.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus();
     }
-
-    previousPanelRef.current = activePanel;
-    const tab = activePanel === 'ai' ? aiTabRef : notesTabRef;
-    tab.current?.focus();
   }, [activePanel]);
 
-  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    let nextPanel: RightPanel;
-
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      nextPanel = activePanel === 'ai' ? 'notes' : 'ai';
-    } else if (event.key === 'Home') {
-      nextPanel = 'ai';
-    } else if (event.key === 'End') {
-      nextPanel = 'notes';
-    } else {
-      return;
-    }
-
+  function handleKey(event: KeyboardEvent<HTMLButtonElement>) {
+    const index = tabs.indexOf(activePanel);
+    const next = { ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0, End: tabs.length - 1 };
+    if (!Object.hasOwn(next, event.key)) return;
     event.preventDefault();
-    onPanelChange(nextPanel);
-    const tab = nextPanel === 'ai' ? aiTabRef : notesTabRef;
-    tab.current?.focus();
+    onPanelChange(tabs[next[event.key as keyof typeof next]]);
   }
 
-  return (
-    <section
-      className="workspace-column assistant-column right-workspace"
-      aria-label="学习工作区"
-    >
-      <div className="right-workspace-tabs" role="tablist" aria-label="学习工具">
-        <button
-          ref={aiTabRef}
-          id={`${id}-ai-tab`}
-          type="button"
-          role="tab"
-          aria-selected={activePanel === 'ai'}
-          aria-controls={`${id}-ai-panel`}
-          tabIndex={activePanel === 'ai' ? 0 : -1}
-          onClick={() => onPanelChange('ai')}
-          onKeyDown={handleTabKeyDown}
-        >
-          AI 助手
-        </button>
-        <button
-          ref={notesTabRef}
-          id={`${id}-notes-tab`}
-          type="button"
-          role="tab"
-          aria-selected={activePanel === 'notes'}
-          aria-controls={`${id}-notes-panel`}
-          tabIndex={activePanel === 'notes' ? 0 : -1}
-          onClick={() => onPanelChange('notes')}
-          onKeyDown={handleTabKeyDown}
-        >
-          我的笔记
-        </button>
-      </div>
-
-      {/* 只切换可见性，保留对话、请求和个人笔记编辑状态。 */}
-      <div
-        id={`${id}-ai-panel`}
-        role="tabpanel"
-        aria-labelledby={`${id}-ai-tab`}
-        className="right-workspace-panel"
-        hidden={activePanel !== 'ai'}
-        tabIndex={0}
-      >
-        {aiPanel}
-      </div>
-      <div
-        id={`${id}-notes-panel`}
-        role="tabpanel"
-        aria-labelledby={`${id}-notes-tab`}
-        className="right-workspace-panel"
-        hidden={activePanel !== 'notes'}
-        tabIndex={0}
-      >
-        {notesPanel}
-      </div>
-    </section>
-  );
+  return <section className="workspace-column assistant-column right-workspace" aria-label="学习工作区">
+    <div className="right-workspace-tabs" role="tablist" ref={tabList} aria-label="学习工具">
+      {tabs.map(key => <button key={key} type="button" role="tab" id={id + '-' + key + '-tab'}
+        aria-selected={activePanel === key} aria-controls={id + '-' + key + '-panel'}
+        tabIndex={activePanel === key ? 0 : -1} onClick={() => onPanelChange(key)} onKeyDown={handleKey}>
+        {labels[key]}
+      </button>)}
+    </div>
+    {tabs.map(key => <div key={key} role="tabpanel" id={id + '-' + key + '-panel'}
+      aria-labelledby={id + '-' + key + '-tab'} className="right-workspace-panel"
+      hidden={activePanel !== key} tabIndex={0}>{panels[key]}</div>)}
+  </section>;
 }

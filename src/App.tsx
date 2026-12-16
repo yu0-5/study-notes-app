@@ -12,12 +12,14 @@ import { DocumentLibrary } from './components/DocumentLibrary';
 
 import { HomePage } from './components/HomePage';
 import { RightWorkspace, type RightPanel } from './components/RightWorkspace';
+import { useQuiz } from './hooks/useQuiz';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useAgentRun } from './hooks/useAgentRun';
 import { AgentAssistantPanel } from './components/AgentAssistantPanel';
 import { SelectionNoteAction } from './components/SelectionNoteAction';
 import { downloadMarkdownNote, type NoteExportResult } from './utils/noteExport';
 
+const QuizPanel = lazy(async () => ({ default: (await import('./components/QuizPanel')).QuizPanel }));
 const StudyPlanPage = lazy(async () => ({ default: (await import('./components/StudyPlanPage')).StudyPlanPage }));
 
 function App() {
@@ -40,6 +42,7 @@ function App() {
     updateDocumentNote,
     deleteDocument,
     plan, planWarning, savePlan,
+    mistakes, mistakesDirty, recordAnswers, forgetMistake,
     saveNotes: handleSaveWorkspace,
   } = useWorkspace();
 
@@ -59,8 +62,11 @@ function App() {
   }
 
   const [isOrganizing, setIsOrganizing] = useState(false);
-  const chat = useAgentRun(documents, selectedDocument, Boolean(loadError) || isReadingFile || isOrganizing);
+  const quiz = useQuiz(selectedId, recordAnswers);
+  const generatingQuiz = Boolean(quiz.busy && !quiz.busy.grading);
+  const chat = useAgentRun(documents, selectedDocument, Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz);
 
+  const quizSource = chat.scope.find(d => d.id === selectedId);
   const exportDisabledReason = loadError
     ? '读取异常尚未解决，暂时无法导出笔记'
     : isReadingFile
@@ -88,7 +94,7 @@ function App() {
     const goal = ['学习目标是' + plan.goal + '。', pageLabel(unit.pages), stages[unit.stage].prompt].filter(Boolean);
     chat.prepareUnit(unit.documentId, unit.pages, goal.join(' '));
     setIsLibraryOpen(false);
-    setActivePanel('ai');
+    setActivePanel(unit.stage === 'recall' ? 'quiz' : 'ai');
     setView('workspace');
   }
 
@@ -159,6 +165,7 @@ function App() {
 
     const confirmed = window.confirm(
       `删除“${target.title}”、关联笔记及本页对话？\n` +
+        (mistakes.some(m => m.question.evidence.documentId === id) ? '该资料的错题也会移除。' : '') +
         (plan?.units.some(u => u.documentId === id) ? '该资料的计划任务也会移除。' : '') +
         '该资料正在进行的问答会停止，未保存的笔记也会移除。删除结果需要点击保存后才会持久化。',
     );
@@ -173,6 +180,7 @@ function App() {
       return;
     }
 
+    quiz.clearDocument(id);
     chat.clearDocument(id);
     if (id === selectedId || id === referenceId) setReferenceId('');
     setPageNumbers(prev => { const next = { ...prev }; delete next[id]; return next; });
@@ -246,7 +254,7 @@ function App() {
             request={homeRequest}
             onRequestChange={setHomeRequest}
             onStart={() => {
-              if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || loadError || isReadingFile || isOrganizing) return;
+              if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || loadError || isReadingFile || isOrganizing || generatingQuiz) return;
               setReferenceId('');
               void chat.send(homeRequest);
               setHomeRequest('');
@@ -254,7 +262,7 @@ function App() {
               setActivePanel('ai');
               setView('workspace');
             }}
-            disabled={isReadingFile || Boolean(loadError) || chat.isReplying || isOrganizing}
+            disabled={isReadingFile || Boolean(loadError) || chat.isReplying || isOrganizing || generatingQuiz}
             message={loadError || chat.sourceError || importMessage}
             onImport={handleImportDocument}
             onOpenDocument={(id) => {
@@ -300,12 +308,25 @@ function App() {
           <RightWorkspace
             activePanel={activePanel}
             onPanelChange={setActivePanel}
+            quizPanel={activePanel !== 'quiz' ? null : !quizSource ? <p>请先导入或选择一份学习资料。</p> :
+              <Suspense fallback={<p role="status">正在打开测验…</p>}>
+                <QuizPanel key={selectedId} quiz={quiz} source={quizSource} range={chat.ranges?.[selectedId]}
+                  onRange={range => chat.setRange(selectedId, range)}
+                  onPage={page => {
+                    setReferenceId('');
+                    setIsLibraryOpen(false);
+                    setPageNumbers(prev => ({ ...prev, [selectedId]: page }));
+                  }}
+                  disabled={Boolean(loadError) || isSaving || isReadingFile} modelBusy={chat.isReplying || isOrganizing}
+                  mistakes={mistakes.filter(m => m.question.evidence.documentId === selectedId)}
+                  dirty={mistakesDirty} saveMessage={saveMessage} onSave={handleSaveWorkspace} onForget={forgetMistake} />
+              </Suspense>}
             aiPanel={
               <AgentAssistantPanel
                 document={selectedDocument}
                 documents={documents}
                 active={view === 'workspace' && activePanel === 'ai'}
-                disabled={Boolean(loadError) || isReadingFile || isOrganizing}
+                disabled={Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz}
                 agent={chat}
                 onImport={handleImportDocument}
                 onRunStart={() => setIsLibraryOpen(false)}
@@ -334,7 +355,7 @@ function App() {
                 onSave={handleSaveWorkspace}
                 exportDisabledReason={exportDisabledReason}
                 onExport={handleExportNote}
-                organizeDisabled={chat.isReplying}
+                organizeDisabled={chat.isReplying || generatingQuiz}
                 onOrganizingChange={setIsOrganizing}
               />
             }

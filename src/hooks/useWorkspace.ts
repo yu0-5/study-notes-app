@@ -1,3 +1,4 @@
+import { mistakeKey, recordMistakes, type Choice, type SolvedQuestion } from '../../shared/quiz';
 import type { StudyPlan } from '../../shared/plan';
 import { removePlanSource } from '../utils/planBuilder';
 import { updatePdfs } from '../services/pdfStorage';
@@ -36,11 +37,13 @@ export function useWorkspace() {
   // PDF 提取文本可能很长，编辑笔记时复用已有的资料快照。
   const documentSnapshot = useMemo(() => JSON.stringify(documents), [documents]);
   const noteSnapshot = useMemo(() => serializeNotes(notesById), [notesById]);
-  const [savedSnapshot, setSavedSnapshot] = useState({ documentSnapshot, noteSnapshot });
+  const [mistakes, setMistakes] = useState(loadResult.mistakes ?? []);
+  const mistakeSnapshot = useMemo(() => JSON.stringify(mistakes), [mistakes]);
+  const [savedSnapshot, setSavedSnapshot] = useState({ documentSnapshot, noteSnapshot, mistakeSnapshot });
 
   const [plan, setPlan] = useState(loadResult.plan);
   const [planWarning, setPlanWarning] = useState(loadResult.planWarning);
-  const [saveMessage, setSaveMessage] = useState('');
+  const [saveMessage, setSaveMessage] = useState(loadResult.mistakeWarning ?? '');
   const [importMessage, setImportMessage] = useState('');
   const [isReadingFile, setIsReadingFile] = useState(false);
 
@@ -54,8 +57,9 @@ export function useWorkspace() {
   const selectedDocument = documents.find((doc) => doc.id === selectedId);
   const note = notesById[selectedId] ?? '';
 
+  const mistakesDirty = mistakeSnapshot !== savedSnapshot.mistakeSnapshot;
   const hasUnsavedChanges = !loadError &&
-    (documentSnapshot !== savedSnapshot.documentSnapshot || noteSnapshot !== savedSnapshot.noteSnapshot);
+    (mistakesDirty || documentSnapshot !== savedSnapshot.documentSnapshot || noteSnapshot !== savedSnapshot.noteSnapshot);
 
   // 3. 对外提供有明确含义的操作。
   function selectDocument(id: string) {
@@ -156,6 +160,7 @@ export function useWorkspace() {
     const remainingDocuments = documents.filter((doc) => doc.id !== id);
 
     setDocuments(remainingDocuments);
+    setMistakes(previous => previous.filter(m => m.question.evidence.documentId !== id));
     setPlan(previous => removePlanSource(previous, id));
     setPdfFiles(previous => {
       if (!previous.has(id)) return previous;
@@ -200,12 +205,12 @@ export function useWorkspace() {
     try {
       // 先确保新原件已落盘，再提交资料清单。旧原件仅在清单提交后清理。
       if (added.size) await updatePdfs(added, []);
-      saveWorkspace(documents, notesById, nextPlan);
+      saveWorkspace(documents, notesById, nextPlan, mistakes);
       setPlan(nextPlan);
       setPlanWarning(undefined);
       savedPdfIds.current = ids;
-      setSavedSnapshot({ documentSnapshot, noteSnapshot });
-      setSaveMessage('全部笔记已保存到当前浏览器');
+      setSavedSnapshot({ documentSnapshot, noteSnapshot, mistakeSnapshot });
+      setSaveMessage(mistakesDirty ? '资料、笔记与错题已保存到当前浏览器' : '全部笔记已保存到当前浏览器');
       if (removed.length) {
         try { await updatePdfs(new Map(), removed); }
         catch { setSaveMessage('资料和笔记已保存，旧 PDF 缓存清理失败'); }
@@ -242,6 +247,15 @@ export function useWorkspace() {
     deleteDocument,
     plan,
     planWarning,
+    mistakes, mistakesDirty,
+    recordAnswers(questions: SolvedQuestion[], answers: Choice[]) {
+      setMistakes(prev => recordMistakes(prev, questions, answers));
+      setSaveMessage('');
+    },
+    forgetMistake(key: string) {
+      setMistakes(prev => prev.filter(item => mistakeKey(item.question) !== key));
+      setSaveMessage('');
+    },
     savePlan: persist,
     saveNotes: () => persist(plan),
   };

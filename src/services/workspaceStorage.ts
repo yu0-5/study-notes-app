@@ -1,3 +1,4 @@
+import { mistakeSchema, type Mistake } from '../../shared/quiz';
 import { planSchema, type StudyPlan } from '../../shared/plan';
 import { PAGE_BREAK } from '../../shared/pdf';
 import { DEFAULT_PROJECT_ID } from '../data/initialProjects';
@@ -8,6 +9,8 @@ const WORKSPACE_STORAGE_KEY = 'study-workspace-v1';
 const LEGACY_NOTES_STORAGE_KEY = 'study-notes';
 
 type WorkspaceLoadResult = {
+  mistakes?: Mistake[];
+  mistakeWarning?: string;
   plan?: StudyPlan;
   planWarning?: string;
   documents: StudyDocument[];
@@ -119,8 +122,24 @@ export function loadWorkspace(): WorkspaceLoadResult {
     }
 
     // 旧存档没有计划。计划损坏时仍允许打开独立的资料与笔记。
-    const result = planSchema.safeParse(parsed.plan);
+    const byId = new Map(savedDocuments.map(d => [d.id, d]));
+    const rawMistakes: unknown[] = Array.isArray(parsed.mistakes) ? parsed.mistakes : [];
+    const mistakes: Mistake[] = [];
     const pageCounts = new Map<string, number>();
+    for (const raw of rawMistakes) {
+      const entry = mistakeSchema.safeParse(raw);
+      if (!entry.success) continue;
+      const { documentId, page } = entry.data.question.evidence;
+      const doc = byId.get(documentId);
+      if (!doc) continue;
+      if (doc.format === 'pdf') {
+        const count = pageCounts.get(doc.id) ?? doc.content.split(PAGE_BREAK).length;
+        pageCounts.set(doc.id, count);
+        if (!page || page > count) continue;
+      } else if (page) continue;
+      mistakes.push(entry.data);
+    }
+    const result = planSchema.safeParse(parsed.plan);
     const valid = result.success && result.data.units.every(unit => {
       const source = savedDocuments.find(doc => doc.id === unit.documentId);
       if (!source) return false;
@@ -130,6 +149,9 @@ export function loadWorkspace(): WorkspaceLoadResult {
       return unit.pages && unit.pages.to <= count;
     });
     return {
+      ...(mistakes.length ? { mistakes } : {}),
+      ...(parsed.mistakes !== undefined && (!Array.isArray(parsed.mistakes) || mistakes.length !== rawMistakes.length)
+        ? { mistakeWarning: '部分错题无法恢复，已跳过异常记录。' } : {}),
       ...(valid ? { plan: result.data } : parsed.plan === undefined ? {} :
         { planWarning: '保存的学习计划不完整，已跳过。资料与笔记仍可使用。' }),
       documents: savedDocuments,
@@ -152,7 +174,8 @@ export function saveWorkspace(
   documents: StudyDocument[],
   notes: Record<string, string>,
   plan?: StudyPlan,
+  mistakes?: Mistake[],
 ): void {
-  const json = JSON.stringify({ documents, notes, plan });
+  const json = JSON.stringify({ documents, notes, plan, mistakes: mistakes?.length ? mistakes : undefined });
   localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
 }

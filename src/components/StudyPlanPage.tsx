@@ -231,7 +231,7 @@ export function StudyPlanPage({ documents, selectedId, plan, warning, disabled, 
               <p>{stages[next.stage].prompt}</p>
               <button className="plan-primary" type="button" disabled={disabled} onClick={() => onOpen(next)}>
                 {due.length ? '开始学习' : '提前学习'} →</button>
-              <p>打开原文并准备问题，已有草稿会保留。手动发送后才会调用模型。</p>
+              <p>{next.stage === 'recall' ? '打开原文与随堂测验，点击生成测验后才会调用模型。' : '打开原文并准备问题，已有草稿会保留。手动发送后才会调用模型。'}</p>
             </> : <p>所有任务已完成。你可以回看任务记录，或为下一份资料制定计划。</p>}
           </section>
           <section className="plan-card">

@@ -56,11 +56,16 @@ export function createAgentModelParser() {
 export const callAgentModel: AgentModel = async (messages, signal, maxTokens, options) => {
   // 非思考模式支持指定函数；收尾时不再给模型继续检索的选择。
   // https://api-docs.deepseek.com/api/create-chat-completion/#request
-  const response = await requestDeepSeekCompletion(messages, signal, true, {
+  return requestToolReply(messages, signal, {
     tools: options?.reportOnly ? agentTools.filter(t => t.function.name === 'submit_report') : agentTools,
     ...(options?.reportOnly ? { toolChoice: { type: 'function' as const, function: { name: 'submit_report' } } } : {}),
     maxTokens,
   });
+};
+
+export async function requestToolReply(messages: CompletionMessage[], signal: AbortSignal,
+  options: NonNullable<Parameters<typeof requestDeepSeekCompletion>[3]>) {
+  const response = await requestDeepSeekCompletion(messages, signal, true, options);
   if (!response.body || !response.headers.get('content-type')?.toLowerCase().startsWith('text/event-stream')) {
     await response.body?.cancel(); throw new Error('模型没有返回 SSE 数据流');
   }
@@ -69,4 +74,4 @@ export const callAgentModel: AgentModel = async (messages, signal, maxTokens, op
     while (true) { signal.throwIfAborted(); const part = await reader.read(); signal.throwIfAborted(); if (part.done) break; parser.push(part.value); }
     signal.throwIfAborted(); return parser.finish();
   } finally { try { await reader.cancel(); } catch { /* 已取消 */ } reader.releaseLock(); }
-};
+}
