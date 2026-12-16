@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { streamAgent } from '../services/agentApi';
-import { agentScopeError, createAgentInput } from '../utils/agentInput';
+import { agentScopeError, createAgentInput, scopePdf, type PageRange } from '../utils/agentInput';
 import type { StudyDocument } from '../types/document';
 import type { AgentEvent, AgentRunRequest, RunStatus, StudyReport } from '../../shared/agent';
 
@@ -14,8 +14,10 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
   const [busy, setBusy] = useState<string | null>(null);
   const activeRef = useRef<Active | null>(null);
   const id = selected?.id ?? '';
-  const scope = documents.filter(d => d.id === id || (scopes[id] ?? []).includes(d.id));
-  const sourceError = selected ? agentScopeError(scope) : '';
+  const [ranges, setRanges] = useState<Record<string, Record<string, PageRange>>>({});
+  const scope = useMemo(() => documents.filter(d => d.id === id || (scopes[id] ?? []).includes(d.id))
+    .map(d => scopePdf(d, ranges[id]?.[d.id])), [documents, id, scopes, ranges]);
+  const sourceError = useMemo(() => id ? agentScopeError(scope) : '', [id, scope]);
   useEffect(() => () => { const task = activeRef.current; activeRef.current = null; task?.controller.abort(); }, []);
 
   function update(source: string, recordId: string, change: (r: AgentRecord) => AgentRecord) {
@@ -61,11 +63,17 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
     if (activeRef.current?.scopeIds.includes(documentId)) stop();
     setRecords(prev => { const next = { ...prev }; delete next[documentId]; return next; });
     setDrafts(prev => { const next = { ...prev }; delete next[documentId]; return next; });
+    setRanges(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== documentId)
+      .map(([key, byDoc]) => [key, Object.fromEntries(Object.entries(byDoc).filter(([doc]) => doc !== documentId))])));
     setScopes(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== documentId).map(([key, ids]) => [key, ids.filter(x => x !== documentId)])));
   }
   const current = records[id] ?? []; const last = current.at(-1);
   return { draft: drafts[id] ?? '', records: current, scope, sourceError, isReplying: busy !== null, replyingTo: busy,
     changeDraft: (text: string, target = selected?.id) => { if (target) setDrafts(prev => ({ ...prev, [target]: text })); },
+    ranges: ranges[id],
+    setRange: (documentId: string, range: PageRange) => {
+      setRanges(prev => ({ ...prev, [id]: { ...prev[id], [documentId]: range } }));
+    },
     toggleDocument: (documentId: string) => {
       if (!selected || documentId === id || busy) return;
       setScopes(prev => { const ids = prev[id] ?? []; return { ...prev, [id]: ids.includes(documentId) ? ids.filter(x => x !== documentId) : [...ids, documentId] }; });

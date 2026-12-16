@@ -25,6 +25,18 @@ it.each(['missing_done', 'wrong_request', 'out_of_order', 'extra_after_done', 'w
     if (kind === 'extra_after_done') events.push(events[1]);
     mock(events); await expect(streamAgent(input, new AbortController().signal, () => {})).rejects.toThrow();
   });
+it('即使引文与正文一致也拒绝错误的 PDF 页码', async () => {
+  const events = frames();
+  const ready = events[1].data;
+  if (ready.type !== 'report_ready') throw new Error('fixture');
+  const doc = { ...input.documents[0], format: 'pdf' as const, firstPage: 4 };
+  ready.payload.sections[0].citations.push({ evidenceId: 'e', quote: '内容', evidence: {
+    evidenceId: 'e', documentId: doc.id, title: doc.title, contentHash: doc.contentHash, chunkId: 'c',
+    start: 0, end: 2, lineStart: 1, lineEnd: 1, text: '内容', page: 1 } });
+  mock(events);
+  await expect(streamAgent({ ...input, documents: [doc] }, new AbortController().signal, () => {})).rejects.toThrow('引用');
+});
+
 it('引用不能指向未授权的原文，即使事件结构合法', async () => {
   const events = frames(); const ready = events[1].data;
   if (ready.type !== 'report_ready') throw new Error('fixture');

@@ -1,3 +1,4 @@
+import { versionText } from '../../shared/pdf.js';
 import { createHash } from 'node:crypto';
 import { AGENT_LIMITS, normalizeDocument, pointCount, type DocumentSnapshot, type Evidence } from '../../shared/agent.js';
 import { indexDocument } from './documentIndex.js';
@@ -18,7 +19,7 @@ export function createCorpus(documents: DocumentSnapshot[]) {
     start: number; end: number; lineStart: number; lineEnd: number; chunkIds: string[] }[] = [];
   const metadata = new Map<string, { sectionId: string; sectionTitle: string; code: boolean; partialCode: boolean }>();
   for (const doc of documents) {
-    if (doc.normalizedContent !== normalizeDocument(doc.normalizedContent) || hashDocument(doc.normalizedContent) !== doc.contentHash) {
+    if (doc.normalizedContent !== normalizeDocument(doc.normalizedContent) || hashDocument(versionText(doc.normalizedContent, doc.firstPage)) !== doc.contentHash) {
       throw new ToolError('VERSION_MISMATCH', '资料版本与正文不一致，请重新发送');
     }
     const index = indexDocument(doc);
@@ -37,7 +38,9 @@ export function createCorpus(documents: DocumentSnapshot[]) {
       const text = doc.normalizedContent.slice(start, end);
       if (text.trim()) {
         const chunkId = `${doc.contentHash.slice(0, 16)}:${chunks.length}:${start}`;
-        chunks.push({ evidenceId: chunkId, documentId: doc.id, title: doc.title,
+        chunks.push({
+          ...(doc.format === 'pdf' ? { page: doc.firstPage! + range.section } : {}),
+          evidenceId: chunkId, documentId: doc.id, title: doc.title,
           contentHash: doc.contentHash, chunkId, start, end, lineStart: lineAt(start), lineEnd: lineAt(end), text });
         const section = indexed[range.section]; section.chunkIds.push(chunkId);
         metadata.set(chunkId, { sectionId: section.sectionId, sectionTitle: Array.from(section.title).slice(0, 120).join(''), code: range.code, partialCode: range.partialCode });
@@ -47,7 +50,8 @@ export function createCorpus(documents: DocumentSnapshot[]) {
   const read = new Map<string, Evidence>();
   return {
     documents, chunks, read,
-    list: () => documents.map(d => ({ id: d.id, title: Array.from(d.title).slice(0, 200).join(''), contentHash: d.contentHash, characters: pointCount(d.normalizedContent) })),
+    list: () => documents.map(d => ({ id: d.id, title: Array.from(d.title).slice(0, 200).join(''), contentHash: d.contentHash, characters: pointCount(d.normalizedContent),
+      ...(d.format === 'pdf' ? { firstPage: d.firstPage, format: 'pdf' } : {}) })),
     outline(documentId: string, cursor = 0) {
       if (!documents.some(d => d.id === documentId)) throw new ToolError('OUT_OF_SCOPE', '只能查看本次选定资料');
       const all = sections.filter(s => s.documentId === documentId);

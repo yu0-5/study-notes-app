@@ -88,7 +88,8 @@ export function loadWorkspace(): WorkspaceLoadResult {
           &&(
             doc.format === undefined ||
             doc.format === 'text' ||
-            doc.format === 'markdown'
+            doc.format === 'markdown' ||
+            doc.format === 'pdf'
           )
       ) ||
       !isRecord(parsed.notes) ||

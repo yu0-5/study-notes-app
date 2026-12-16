@@ -38,9 +38,9 @@ it('资料栏收起后导入失败仍在对话输入旁显示原因，保留当�
   fireEvent.click(screen.getByRole('button', { name: '已有资料' }));
   fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), { target: { value: '保留我的问题' } });
   fireEvent.change(view.container.querySelector('.right-workspace input[type=file]')!, {
-    target: { files: [new File(['不支持'], '资料.pdf')] },
+    target: { files: [new File(['不支持'], '资料.exe')] },
   });
-  expect(await screen.findByRole('alert')).toHaveProperty('textContent', '不支持的文件类型,请选择txt或md文件');
+  expect(await screen.findByRole('alert')).toHaveProperty('textContent', '请选择 TXT、Markdown 或 PDF 文件');
   expect((screen.getByRole('textbox', { name: '学习诉求' }) as HTMLTextAreaElement).value).toBe('保留我的问题');
   expect(screen.getByRole('heading', { name: '已有资料' })).toBeDefined();
   expect(vi.mocked(fetch)).not.toHaveBeenCalled();

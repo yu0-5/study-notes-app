@@ -1,3 +1,4 @@
+import { pageAt } from '../../shared/pdf.js';
 import { agentEventSchema, type AgentEvent, type AgentRunRequest, type StudyReport } from '../../shared/agent.js';
 import { createSseParser } from '../../shared/sse.js';
 
@@ -40,7 +41,10 @@ export async function streamAgent(input: AgentRunRequest, signal: AbortSignal, o
         if (section.basis === 'source' && !section.citations.length) throw new Error('讲解缺少原文引用');
         for (const c of section.citations) {
           const doc = input.documents.find(d => d.id === c.evidence.documentId);
-          if (!doc || c.evidenceId !== c.evidence.evidenceId || doc.contentHash !== c.evidence.contentHash ||
+          const expectedPage = doc?.format === 'pdf'
+            ? pageAt(doc.normalizedContent, doc.firstPage!, c.evidence.start, c.evidence.end)
+            : undefined;
+          if (!doc || c.evidence.page !== expectedPage || c.evidenceId !== c.evidence.evidenceId || doc.contentHash !== c.evidence.contentHash ||
             doc.normalizedContent.slice(c.evidence.start, c.evidence.end) !== c.evidence.text || !c.evidence.text.includes(c.quote)) throw new Error('引用与本次原文不一致');
         }
       }

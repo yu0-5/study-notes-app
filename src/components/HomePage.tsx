@@ -21,7 +21,7 @@ export function HomePage({
       <div className="home-content">
         <header className="home-intro">
           <h1>今天想学点什么？</h1>
-          <p>上传资料，把你的学习诉求交给我</p>
+          <p>上传 PDF、TXT 或 Markdown，告诉我你想学什么</p>
         </header>
         <section className="home-upload" aria-label="导入学习资料">
           <LearningRequestComposer home value={request} onChange={onRequestChange}
@@ -37,7 +37,7 @@ export function HomePage({
                 <button className="home-document" key={document.id} type="button" aria-label={document.title}
                   onClick={() => onOpenDocument(document.id)}>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v5h5M9 12h6M9 16h6" /></svg>
-                  <span>{document.title}</span><span className="home-document-type">{document.format === 'markdown' ? 'Markdown' : 'TXT'}</span>
+                  <span>{document.title}</span><span className="home-document-type">{document.format === 'markdown' ? 'Markdown' : document.format === 'pdf' ? 'PDF' : 'TXT'}</span>
                   <span aria-hidden="true">↗</span>
                 </button>
               ))}

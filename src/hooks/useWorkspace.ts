@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { updatePdfs } from '../services/pdfStorage';
+import { useMemo, useRef, useState } from 'react';
 import type { DocumentImportResult, StudyDocument } from '../types/document';
 import { DEFAULT_PROJECT_ID } from '../data/initialProjects';
 import {
@@ -7,20 +8,14 @@ import {
 } from '../services/workspaceStorage';
 import { validateTextFile } from '../utils/textFile';
 
-function createWorkspaceSnapshot(
-  documents: StudyDocument[],
-  notes: Record<string, string>,
-): string {
+function serializeNotes(notes: Record<string, string>): string {
   const normalizedNotes = Object.fromEntries(
     Object.entries(notes)
       .filter(([, content]) => content !== '')
       .sort(([idA], [idB]) => idA.localeCompare(idB)),
   );
 
-  return JSON.stringify({
-    documents,
-    notes: normalizedNotes,
-  });
+  return JSON.stringify(normalizedNotes);
 }
 
 export function useWorkspace() {
@@ -36,25 +31,27 @@ export function useWorkspace() {
   const [notesById, setNotesById] =
     useState<Record<string, string>>(loadResult.notes);
 
-  const [savedSnapshot, setSavedSnapshot] = useState(() =>
-    createWorkspaceSnapshot(loadResult.documents, loadResult.notes),
-  );
+  // PDF 提取文本可能很长，编辑笔记时复用已有的资料快照。
+  const documentSnapshot = useMemo(() => JSON.stringify(documents), [documents]);
+  const noteSnapshot = useMemo(() => serializeNotes(notesById), [notesById]);
+  const [savedSnapshot, setSavedSnapshot] = useState({ documentSnapshot, noteSnapshot });
 
   const [saveMessage, setSaveMessage] = useState('');
   const [importMessage, setImportMessage] = useState('');
   const [isReadingFile, setIsReadingFile] = useState(false);
+
+  const [pdfFiles, setPdfFiles] = useState(() => new Map<string, Blob>());
+  const savedPdfIds = useRef(new Set(loadResult.documents.filter(d => d.format === 'pdf').map(d => d.id)));
+  const saving = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   // 2. 根据状态计算当前页面需要的数据。
   const loadError = loadResult.error;
   const selectedDocument = documents.find((doc) => doc.id === selectedId);
   const note = notesById[selectedId] ?? '';
 
-  const currentSnapshot = useMemo(
-    () => createWorkspaceSnapshot(documents, notesById),
-    [documents, notesById],
-  );
-  const hasUnsavedChanges =
-    !loadError && currentSnapshot !== savedSnapshot;
+  const hasUnsavedChanges = !loadError &&
+    (documentSnapshot !== savedSnapshot.documentSnapshot || noteSnapshot !== savedSnapshot.noteSnapshot);
 
   // 3. 对外提供有明确含义的操作。
   function selectDocument(id: string) {
@@ -84,17 +81,18 @@ export function useWorkspace() {
     setIsReadingFile(true);
     setImportMessage('正在读取并检查文件...');
 
+    const isPdf = file.name.toLowerCase().endsWith('.pdf');
     try {
       const buffer = await file.arrayBuffer();
-      const content = new TextDecoder('utf-8', {
-        fatal: true,
-      }).decode(buffer);
+      const content = isPdf
+        ? await (await import('../services/pdfDocument')).extractPdf(buffer, setImportMessage)
+        : new TextDecoder('utf-8', { fatal: true }).decode(buffer);
 
       if (content.includes('\u0000')) {
         return importFailed('文件包含异常内容，请选择正常的文本文件');
       }
 
-      if (content.trim() === '') {
+      if (!isPdf && content.trim() === '') {
         return importFailed('文件内容为空，请选择包含正文的文件');
       }
 
@@ -102,13 +100,16 @@ export function useWorkspace() {
         id: crypto.randomUUID(),
         projectId: DEFAULT_PROJECT_ID,
         title:
-          file.name.replace(/\.(txt|md)$/i, '').trim() || '未命名资料',
+          file.name.replace(/\.(txt|md|pdf)$/i, '').trim() || '未命名资料',
         content,
-        format: file.name.toLowerCase().endsWith('.md')
+        format: isPdf ? 'pdf' : file.name.toLowerCase().endsWith('.md')
           ? 'markdown'
           : 'text',
       };
 
+      if (isPdf) {
+        setPdfFiles(previous => new Map(previous).set(newDocument.id, file));
+      }
       setDocuments((previous) => [newDocument, ...previous]);
       setSelectedId(newDocument.id);
       setSaveMessage('');
@@ -116,6 +117,7 @@ export function useWorkspace() {
 
       return { ok: true, document: newDocument };
     } catch (error) {
+      if (isPdf) return importFailed(error instanceof Error ? error.message : 'PDF 读取失败');
       console.error('读取文件失败', error);
       return importFailed('读取文件失败，请检查文件格式或内容');
     } finally {
@@ -149,6 +151,12 @@ export function useWorkspace() {
     const remainingDocuments = documents.filter((doc) => doc.id !== id);
 
     setDocuments(remainingDocuments);
+    setPdfFiles(previous => {
+      if (!previous.has(id)) return previous;
+      const next = new Map(previous);
+      next.delete(id);
+      return next;
+    });
 
     setNotesById((previous) => {
       const nextNotes = { ...previous };
@@ -166,7 +174,7 @@ export function useWorkspace() {
     return true;
   }
 
-  function saveNotes() {
+  async function saveNotes() {
     if (loadError) {
       setSaveMessage('读取异常尚未解决，暂时无法保存笔记');
       return;
@@ -177,13 +185,30 @@ export function useWorkspace() {
       return;
     }
 
+    if (saving.current) return;
+    saving.current = true;
+    setIsSaving(true);
+    const ids = new Set(documents.filter(d => d.format === 'pdf').map(d => d.id));
+    const added = new Map([...pdfFiles].filter(([id]) => !savedPdfIds.current.has(id)));
+    const removed = [...savedPdfIds.current].filter(id => !ids.has(id));
     try {
+      // 先确保新原件已落盘，再提交资料清单。旧原件仅在清单提交后清理。
+      if (added.size) await updatePdfs(added, []);
       saveWorkspace(documents, notesById);
-      setSavedSnapshot(currentSnapshot);
+      savedPdfIds.current = ids;
+      setSavedSnapshot({ documentSnapshot, noteSnapshot });
       setSaveMessage('全部笔记已保存到当前浏览器');
+      if (removed.length) {
+        try { await updatePdfs(new Map(), removed); }
+        catch { setSaveMessage('资料和笔记已保存，旧 PDF 缓存清理失败'); }
+      }
     } catch (error) {
+      if (added.size) await updatePdfs(new Map(), [...added.keys()]).catch(() => {});
       console.error('保存笔记失败', error);
       setSaveMessage('保存失败，修改仍保留在当前页面，请稍后重试');
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
     }
   }
 
@@ -198,6 +223,8 @@ export function useWorkspace() {
     saveMessage,
     importMessage,
     isReadingFile,
+    isSaving,
+    pdfFiles,
     hasUnsavedChanges,
     selectDocument,
     importDocument,

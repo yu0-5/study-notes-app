@@ -1,3 +1,4 @@
+import { PAGE_BREAK } from '../../shared/pdf.js';
 import type { DocumentSnapshot } from '../../shared/agent.js';
 
 type Block = { start: number; end: number; code: boolean };
@@ -8,6 +9,22 @@ export type IndexedRange = { start: number; end: number; section: number; code: 
 export function indexDocument(doc: DocumentSnapshot): { sections: IndexedSection[]; ranges: IndexedRange[] } {
   const source = doc.normalizedContent;
   const sections: IndexedSection[] = [];
+  // 每个 PDF 物理页独立分块，保留空页和 UTF-16 偏移，禁止一条证据跨页。
+  if (doc.format === 'pdf') {
+    const ranges: IndexedRange[] = [];
+    let offset = 0;
+    for (const page of source.split(PAGE_BREAK)) {
+      const section = sections.length;
+      const parsed = indexDocument({ ...doc, format: 'text', normalizedContent: page });
+      sections.push({ title: '第 ' + (doc.firstPage! + section) + ' 页', level: 1, parent: null,
+        start: offset, end: offset + page.length });
+      for (const r of parsed.ranges) {
+        ranges.push({ ...r, section, start: offset + r.start, end: offset + r.end });
+      }
+      offset += page.length + 1;
+    }
+    return { sections, ranges };
+  }
   const blocks: Block[] = [];
   let offset = 0; let fence: { char: string; size: number; start: number } | null = null;
   for (const line of source.match(/[^\n]*\n|[^\n]+$/g) ?? []) {

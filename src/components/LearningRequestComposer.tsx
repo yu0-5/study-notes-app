@@ -1,3 +1,4 @@
+import { DOCUMENT_ACCEPT } from '../utils/textFile';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { LEARNING_REQUEST_LIMIT } from '../../shared/generation';
 import type { DocumentImporter } from '../types/document';
@@ -108,14 +109,14 @@ export function LearningRequestComposer({
         />
         <div className="request-toolbar">
           <div className="request-attachments">
-            <input ref={fileRef} type="file" accept=".txt,.md" hidden disabled={controlsDisabled}
+            <input ref={fileRef} type="file" accept={DOCUMENT_ACCEPT} hidden disabled={controlsDisabled}
               aria-label="上传学习资料" onChange={(event) => {
                 const file = event.target.files?.[0];
                 event.target.value = '';
                 if (file) void handleImport(file);
               }} />
             <button type="button" className="request-upload" aria-label="上传学习资料"
-              title="上传 TXT 或 Markdown" disabled={controlsDisabled} onClick={() => fileRef.current?.click()}>
+              title="上传 TXT、Markdown 或 PDF" disabled={controlsDisabled} onClick={() => fileRef.current?.click()}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
             </button>
             {attachmentTitle && <span className="request-attachment" title={attachmentTitle}>

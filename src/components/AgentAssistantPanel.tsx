@@ -21,10 +21,11 @@ function RunSteps({ record }: { record: AgentRecord }) {
   })}</ol></details>;
 }
 
-export function AgentAssistantPanel({ document, documents, agent, disabled, active, onImport, onRunStart }: {
+export function AgentAssistantPanel({ document, documents, agent, disabled, active, onImport, onRunStart, onPdfCitation }: {
   document: StudyDocument | undefined; documents: StudyDocument[]; agent: LearningAgent;
   disabled: boolean; active: boolean; onImport: DocumentImporter;
   onRunStart: () => void;
+  onPdfCitation: (id: string, page: number) => void;
 }) {
   const [opened, setOpened] = useState<{ sourceId: string; recordId: string; sectionId: string; index: number; evidence: Evidence } | null>(null);
   const citation = opened?.sourceId === document?.id ? opened?.evidence : null;
@@ -37,6 +38,11 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
   const signals: ChatMessage[] = agent.records.map(r => ({ id: r.id, role: 'assistant', content: '', mode: 'ai', status: r.status === 'completed' ? 'completed' : 'waiting' }));
   const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend, preserveReadingPosition } = useChatScroll(document?.id ?? '', signals, active, expanded ? 0 : Math.max(0, agent.records.length - 10), true);
   const visible = expanded ? agent.records : agent.records.slice(-10);
+  const singlePdf = agent.scope.length === 1 && agent.scope[0].format === 'pdf' ? agent.scope[0] : undefined;
+  const range = singlePdf && agent.ranges?.[singlePdf.id];
+  const pageLabel = range && singlePdf.firstPage
+    ? '第 ' + (range.from === range.to ? range.from : range.from + '–' + range.to) + ' 页'
+    : '选择页码';
   function closeCitation() {
     preserveReadingPosition();
     setOpened(null);
@@ -44,11 +50,23 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
   }
   return <section className="ai-assistant-panel" aria-label="AI 学习助手">
     <div className="agent-context-bar">
-    <details className="agent-scope" ref={scopeRef}><summary>本次研读 · {agent.scope.length} 份资料</summary>
+    <details className="agent-scope" ref={scopeRef}><summary>本次研读 · {agent.scope.length} 份资料
+      {agent.scope.some(d => d.format === 'pdf') && <span> · {pageLabel}</span>}</summary>
       <fieldset disabled={disabled || agent.isReplying}><legend>选择一起研读的资料</legend>{documents.map(d => <label key={d.id}>
         <input type="checkbox" checked={agent.scope.some(s => s.id === d.id)} disabled={d.id === document?.id}
           onChange={() => agent.toggleDocument(d.id)} />{d.title}{d.id === document?.id ? '（当前资料）' : ''}
-      </label>)}</fieldset><p>选定文本会用于本次 AI 研读；讲解与引用不会自动写入笔记。</p>
+      </label>)}
+      {agent.scope.map(d => {
+        if (!d.pageCount) return null;
+        const range = agent.ranges?.[d.id] ?? { from: 1, to: d.pageCount };
+        return <div key={d.id} className="pdf-scope">
+          <span>{d.title} · 共 {d.pageCount} 页</span>
+          <label>起始页<input type="number" min={1} max={d.pageCount} value={range.from || ''}
+            onChange={e => agent.setRange(d.id, { ...range, from: Number(e.target.value) })} /></label>
+          <label>结束页<input type="number" min={1} max={d.pageCount} value={range.to || ''}
+            onChange={e => agent.setRange(d.id, { ...range, to: Number(e.target.value) })} /></label>
+        </div>;
+      })}</fieldset><p>选定文本会用于本次 AI 研读；讲解与引用不会自动写入笔记。</p>
     </details>
     {showLatest && <button className="assistant-latest" type="button" onClick={scrollToLatest}>回到最新 ↓</button>}
     </div>
@@ -68,12 +86,15 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
                 return <button type="button" key={`${c.evidenceId}:${i}`} aria-expanded={isOpen} aria-controls={isOpen ? citationId : undefined} onClick={event => {
                   preserveReadingPosition();
                   citationTriggerRef.current = event.currentTarget;
+                  if (!isOpen && c.evidence.page && documents.some(d => d.id === c.evidence.documentId)) {
+                    onPdfCitation(c.evidence.documentId, c.evidence.page);
+                  }
                   setOpened(isOpen ? null : { sourceId: document?.id ?? '', recordId: record.id, sectionId: section.id, index: i, evidence: c.evidence });
                 }}>
-                {c.evidence.title} · 第 {c.evidence.lineStart} 行
+                {c.evidence.title} · 第 {c.evidence.page ? c.evidence.page + ' 页' : c.evidence.lineStart + ' 行'}
               </button>; })}</div>}
               {citation && opened?.recordId === record.id && opened.sectionId === section.id && <section id={citationId} className="agent-citation-view" aria-label="引用原文">
-                <div><strong>{citation.title} · 第 {citation.lineStart}—{citation.lineEnd} 行</strong><button type="button" onClick={closeCitation} aria-label="关闭引用">×</button></div>
+                <div><strong>{citation.title} · 第 {citation.page ? citation.page + ' 页' : citation.lineStart + '—' + citation.lineEnd + ' 行'}</strong><button type="button" onClick={closeCitation} aria-label="关闭引用">×</button></div>
                 {!documents.some(d => d.id === citation.documentId) && <p>来源资料已删除，以下为任务时的原文。</p>}
                 <pre data-note-selectable data-note-target={record.primaryDocumentId}>{citation.text}</pre>
                 <button type="button" className="agent-citation-collapse" onClick={closeCitation}>收起原文</button>

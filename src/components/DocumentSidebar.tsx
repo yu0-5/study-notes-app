@@ -1,3 +1,4 @@
+import { DOCUMENT_ACCEPT } from '../utils/textFile';
 import { useMemo, useRef } from 'react';
 import type { StudyDocument, StudyProject } from '../types/document';
 
@@ -61,7 +62,7 @@ export function DocumentSidebar({
           hidden
           id="documents-file"
           type="file"
-          accept=".txt,.md"
+          accept={DOCUMENT_ACCEPT}
           disabled={importDisabled}
           onChange={(event) => {
             const file = event.target.files?.[0];

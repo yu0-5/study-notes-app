@@ -1,6 +1,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useWorkspace } from './useWorkspace';
+import { updatePdfs } from '../services/pdfStorage';
+
+vi.mock('../services/pdfStorage', () => ({ updatePdfs: vi.fn() }));
+vi.mock('../services/pdfDocument', () => ({ extractPdf: async () => '第一页\f第二页' }));
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
@@ -37,4 +41,51 @@ it('损坏的存储进入保护态，编辑和保存不会覆盖原数据', () =
     workspace.result.current.saveNotes();
   });
   expect(localStorage.getItem('study-workspace-v1')).toBe(original);
+});
+
+it('PDF 原件已写入但清单保存失败时回滚新增原件，重试可恢复两页内容', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const update = vi.mocked(updatePdfs).mockReset().mockResolvedValue(undefined);
+  const { result, unmount } = renderHook(useWorkspace);
+  const file = new File(['%PDF-1.7'], '讲义.PDF');
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new ArrayBuffer(8) });
+  await act(async () => { expect((await result.current.importDocument(file)).ok).toBe(true); });
+  const id = result.current.selectedId;
+  expect(update).not.toHaveBeenCalled();
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('存储空间不足', 'QuotaExceededError');
+  });
+  await act(async () => { await result.current.saveNotes(); });
+  expect(update).toHaveBeenNthCalledWith(1, new Map([[id, file]]), []);
+  expect(update).toHaveBeenNthCalledWith(2, new Map(), [id]);
+  expect(result.current.hasUnsavedChanges).toBe(true);
+  expect(result.current.pdfFiles.get(id)).toBe(file);
+  await act(async () => { await result.current.saveNotes(); });
+  expect(update).toHaveBeenNthCalledWith(3, new Map([[id, file]]), []);
+  expect(result.current.hasUnsavedChanges).toBe(false);
+  unmount();
+  expect(renderHook(useWorkspace).result.current.selectedDocument).toMatchObject({
+    id, format: 'pdf', content: '第一页\f第二页',
+  });
+});
+
+it('删除 PDF 后清单保存失败保留旧原件，仅在重试成功后清理', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const update = vi.mocked(updatePdfs).mockReset().mockResolvedValue(undefined);
+  const original = JSON.stringify({
+    documents: [{ id: 'lecture', title: '讲义', content: '示例', format: 'pdf' }],
+    notes: { lecture: '要点' },
+  });
+  localStorage.setItem('study-workspace-v1', original);
+  const { result } = renderHook(useWorkspace);
+  act(() => { result.current.deleteDocument('lecture'); });
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+    throw new DOMException('存储空间不足', 'QuotaExceededError');
+  });
+  await act(async () => { await result.current.saveNotes(); });
+  expect(update).not.toHaveBeenCalled();
+  expect(localStorage.getItem('study-workspace-v1')).toBe(original);
+  await act(async () => { await result.current.saveNotes(); });
+  expect(update).toHaveBeenCalledWith(new Map(), ['lecture']);
+  expect(result.current.hasUnsavedChanges).toBe(false);
 });

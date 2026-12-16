@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import './App.css';
 import './request-ui.css';
 import './agent.css';
+import './pdf.css';
 import { DocumentReader } from './components/DocumentReader';
 import { NoteEditor } from './components/NoteEditor';
 
@@ -27,6 +28,8 @@ function App() {
     saveMessage,
     importMessage,
     isReadingFile,
+    pdfFiles,
+    isSaving,
     hasUnsavedChanges,
     selectDocument,
     importDocument,
@@ -34,6 +37,16 @@ function App() {
     deleteDocument,
     saveNotes: handleSaveWorkspace,
   } = useWorkspace();
+
+  // 引用只切换左侧阅读器，保留右侧主资料的任务和笔记归属。
+  const [referenceId, setReferenceId] = useState('');
+  const [pageNumbers, setPageNumbers] = useState<Record<string, number>>({});
+  const reference = documents.find(d => d.id === referenceId && d.id !== selectedId);
+  const reading = reference ?? selectedDocument;
+  function openDocument(id: string) {
+    setReferenceId('');
+    selectDocument(id);
+  }
 
   const [isOrganizing, setIsOrganizing] = useState(false);
   const chat = useAgentRun(documents, selectedDocument, Boolean(loadError) || isReadingFile || isOrganizing);
@@ -65,7 +78,8 @@ function App() {
     chat.changeDraft(pendingRequest, imported.document.id);
     setHomeRequest('');
     setSearchQuery('');
-    setIsLibraryOpen(true);
+    setReferenceId('');
+    setIsLibraryOpen(imported.document.format !== 'pdf');
     setActivePanel('ai');
     setView('workspace');
     return imported;
@@ -123,6 +137,8 @@ function App() {
     }
 
     chat.clearDocument(id);
+    if (id === selectedId || id === referenceId) setReferenceId('');
+    setPageNumbers(prev => { const next = { ...prev }; delete next[id]; return next; });
 
     if (selectedId === id) setSearchQuery('');
   }
@@ -186,6 +202,7 @@ function App() {
             onRequestChange={setHomeRequest}
             onStart={() => {
               if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || loadError || isReadingFile || isOrganizing) return;
+              setReferenceId('');
               void chat.send(homeRequest);
               setHomeRequest('');
               setIsLibraryOpen(false);
@@ -196,7 +213,7 @@ function App() {
             message={loadError || chat.sourceError || importMessage}
             onImport={handleImportDocument}
             onOpenDocument={(id) => {
-              selectDocument(id);
+              openDocument(id);
               setIsLibraryOpen(false);
               setActivePanel('ai');
               setView('workspace');
@@ -225,11 +242,14 @@ function App() {
             disabled={Boolean(loadError) || isReadingFile}
             onClose={() => setIsLibraryOpen(false)}
             onSearchChange={setSearchQuery}
-            onSelect={selectDocument}
+            onSelect={openDocument}
             onImport={handleImportDocument}
             onDelete={handleDeleteDocument}
           />
-          <DocumentReader document={selectedDocument} />
+          {view === 'workspace' && <DocumentReader document={reading} original={reading && pdfFiles.get(reading.id)}
+            page={reading ? pageNumbers[reading.id] ?? 1 : 1}
+            onPage={page => { if (reading) setPageNumbers(prev => ({ ...prev, [reading.id]: page })); }}
+            onBack={reference ? () => setReferenceId('') : undefined} />}
           <RightWorkspace
             activePanel={activePanel}
             onPanelChange={setActivePanel}
@@ -242,6 +262,11 @@ function App() {
                 agent={chat}
                 onImport={handleImportDocument}
                 onRunStart={() => setIsLibraryOpen(false)}
+                onPdfCitation={(id, page) => {
+                  setIsLibraryOpen(false);
+                  setReferenceId(id === selectedId ? '' : id);
+                  setPageNumbers(prev => ({ ...prev, [id]: page }));
+                }}
               />
             }
             notesPanel={
@@ -252,7 +277,7 @@ function App() {
                 note={note}
                 loadError={loadError}
                 editDisabled={Boolean(loadError) || !selectedDocument}
-                saveDisabled={Boolean(loadError) || isReadingFile}
+                saveDisabled={Boolean(loadError) || isReadingFile || isSaving}
                 saveMessage={
                   hasUnsavedChanges
                     ? `有修改尚未保存${saveMessage ? `; ${saveMessage}` : ''}`
