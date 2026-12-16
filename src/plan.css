@@ -1,0 +1,81 @@
+.plan-page {
+  min-height: 100%; box-sizing: border-box;
+  background: radial-gradient(ellipse at 14% 0, #efedff, transparent 56%), #f7f8fc;
+  color: #47455f; text-align: left; padding: clamp(18px, 4vw, 60px); overflow-wrap: anywhere;
+}
+.plan-wrap { max-width: 1080px; margin: 0 auto; }
+.plan-heading, .plan-actions, .plan-dates, .plan-row, .plan-overview, .plan-config, .plan-filters {
+  display: flex; align-items: center; gap: 10px;
+}
+.plan-heading { margin-bottom: 24px; gap: 16px; }
+.plan-heading span, .plan-page small, .plan-page p { color: #726e89; font-size: 13px; }
+.plan-page h1 { font-size: 26px; letter-spacing: 0; margin: 0; font-weight: 700; line-height: 1.4; }
+.plan-page h2 { font-size: 19px; font-weight: 650; margin: 0; }
+.plan-page h3 { font-size: 15px; margin: 20px 0 10px; }
+.plan-page p { margin: 8px 0 16px; }
+.plan-page button, .plan-page select, .plan-page input:not([type=checkbox]) {
+  padding: 8px 13px; border-radius: 9px; border: 1px solid #e0deec; color: #484562; background: white;
+  box-sizing: border-box; min-width: 0;
+}
+.plan-page button, .plan-page select, .plan-page input[type=checkbox] { cursor: pointer; }
+.plan-page button:hover:not(:disabled) { border-color: #9384ee; color: #664cdd; }
+.plan-heading button, .plan-page h3 small { margin-left: auto; }
+.plan-page button.plan-primary { background: #6552dd; color: white; border-color: #6552dd; padding-inline: 20px; }
+.plan-page button.plan-primary:hover:not(:disabled) { background: #503bc2; color: #fff; }
+.plan-layout { display: grid; grid-template-columns: minmax(0, 43fr) minmax(0, 57fr); gap: 22px; align-items: start; }
+.plan-card, .plan-overview {
+  background: white; padding: clamp(16px, 2.2vw, 30px); border: 1px solid #e7e6f2; border-radius: 18px;
+  box-shadow: 0 5px 22px #36325605; min-width: 0;
+}
+.plan-card h3 { display: flex; align-items: center; gap: 6px; }
+.plan-settings > label, .plan-dates label { display: grid; gap: 6px; margin-top: 18px; font-weight: 550; min-width: 0; }
+.plan-dates label { flex: 1; }
+.plan-settings > label input, .plan-dates :is(select, input) { width: 100%; font-weight: 400; }
+.plan-page input[type=checkbox] { accent-color: #6955df; margin: 0; width: 17px; height: 17px; flex: none; }
+.plan-choices { max-height: 36vh; overflow-y: auto; border-block: 1px solid #efedf7; }
+.plan-choices > div { padding: 12px 0; }
+.plan-choices > div + div { border-top: 1px solid #efedf7; }
+.plan-choices label { display: flex; align-items: center; gap: 9px; }
+.plan-config { flex-wrap: wrap; font-size: 13px; margin: 9px 0 0 24px; }
+.plan-config input[type=number] { width: 56px; padding: 5px; }
+.plan-config select { padding: 5px 8px; }
+.plan-actions { flex-wrap: wrap; }
+.plan-settings p:last-child, .plan-focus p:last-child { margin-bottom: 0; }
+.plan-empty { min-height: 280px; display: grid; place-content: center; text-align: center; gap: 12px; padding: 20px; color: #726e89; }
+.plan-empty span { color: #7767e3; font-size: 38px; line-height: 1; }
+.plan-overview { justify-content: space-between; background: linear-gradient(115deg, #fff 40%, #f0efff); margin-bottom: 22px; }
+.plan-overview > div:first-child { flex: 1; }
+.plan-overview p:last-child { margin-bottom: 0; }
+.plan-overview progress { width: min(100%, 360px); height: 9px; accent-color: #6752dc; }
+.plan-overview [role=status] { color: #277657; margin-left: 12px; }
+.plan-page .plan-late, .plan-page [role=alert] { color: #b54c23; }
+.plan-agenda h3 { font-size: 14px; color: #464063; }
+.plan-agenda h3 span { font-size: 12px; color: #6754cd; }
+.plan-agenda h3 small { font-weight: 400; }
+.plan-row { border-top: 1px solid #f0eff7; padding: 11px 0; }
+.plan-row > div { flex: 1; }
+.plan-row small { display: inline-block; margin-left: 6px; }
+.plan-row [data-stage] { border-radius: 6px; padding: 3px 7px; font-size: 12px; color: #6552c9; background: #f2efff; }
+.plan-row [data-stage=apply] { color: #276b8e; background: #ebf6fc; }
+.plan-row [data-stage=recall] { color: #217564; background: #e9f8f1; }
+.plan-row.is-done > div { color: #898798; text-decoration: line-through; }
+.plan-row button, .plan-filters button { padding: 5px 9px; font-size: 13px; border-color: transparent; }
+.plan-row button, .plan-filters button[aria-pressed=true] { color: #604ac8; background: #f3f1ff; }
+.plan-filters { gap: 4px; flex-wrap: wrap; }
+.plan-page .plan-remove { margin-top: 20px; color: #8a4a59; background: transparent; }
+@media (max-width: 940px) {
+  .plan-layout { grid-template-columns: minmax(0,1fr); }
+  .plan-overview { align-items: stretch; flex-direction: column; }
+}
+@media (max-width: 580px) {
+  .plan-page { padding: 14px 10px; }
+  .plan-card, .plan-overview { padding: 14px; }
+  .plan-heading { gap: 6px; margin-bottom: 14px; flex-wrap: wrap; }
+  .plan-heading h1 { font-size: 21px; }
+  .plan-heading span { display: none; }
+  .plan-dates { flex-wrap: wrap; }
+  .plan-dates label { flex-basis: 140px; }
+  .plan-row { gap: 5px; }
+  .plan-row [data-stage], .plan-row button, .plan-filters button { padding-inline: 4px; font-size: 12px; }
+  .plan-row small { display: block; margin-left: 0; }
+}

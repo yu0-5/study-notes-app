@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import './App.css';
 import './request-ui.css';
 import './agent.css';
 import './pdf.css';
+import { stages, type PlanUnit } from '../shared/plan';
+import { localDay, pageLabel } from './utils/planBuilder';
 import { DocumentReader } from './components/DocumentReader';
 import { NoteEditor } from './components/NoteEditor';
 
@@ -15,6 +17,8 @@ import { useAgentRun } from './hooks/useAgentRun';
 import { AgentAssistantPanel } from './components/AgentAssistantPanel';
 import { SelectionNoteAction } from './components/SelectionNoteAction';
 import { downloadMarkdownNote, type NoteExportResult } from './utils/noteExport';
+
+const StudyPlanPage = lazy(async () => ({ default: (await import('./components/StudyPlanPage')).StudyPlanPage }));
 
 function App() {
   const {
@@ -35,6 +39,7 @@ function App() {
     importDocument,
     updateDocumentNote,
     deleteDocument,
+    plan, planWarning, savePlan,
     saveNotes: handleSaveWorkspace,
   } = useWorkspace();
 
@@ -43,7 +48,12 @@ function App() {
   const [pageNumbers, setPageNumbers] = useState<Record<string, number>>({});
   const reference = documents.find(d => d.id === referenceId && d.id !== selectedId);
   const reading = reference ?? selectedDocument;
+  const [sessionUnit, setSessionUnit] = useState<PlanUnit>();
+  const currentUnit = sessionUnit?.documentId === selectedId && plan?.units.includes(sessionUnit)
+    && !sessionUnit.completedOn ? sessionUnit : undefined;
+
   function openDocument(id: string) {
+    setSessionUnit(undefined);
     setReferenceId('');
     selectDocument(id);
   }
@@ -63,9 +73,35 @@ function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
-  const [view, setView] = useState<'home' | 'workspace'>('home');
+  const [view, setView] = useState<'home' | 'workspace' | 'plan'>('home');
   const [activePanel, setActivePanel] = useState<RightPanel>('ai');
   const [homeRequest, setHomeRequest] = useState('');
+
+  function openUnit(unit: PlanUnit) {
+    if (!plan || !documents.some(d => d.id === unit.documentId)) return;
+    openDocument(unit.documentId);
+    setSessionUnit(unit);
+    if (unit.pages) {
+      const page = unit.pages.from;
+      setPageNumbers(prev => ({ ...prev, [unit.documentId]: page }));
+    }
+    const goal = ['学习目标是' + plan.goal + '。', pageLabel(unit.pages), stages[unit.stage].prompt].filter(Boolean);
+    chat.prepareUnit(unit.documentId, unit.pages, goal.join(' '));
+    setIsLibraryOpen(false);
+    setActivePanel('ai');
+    setView('workspace');
+  }
+
+  async function finishUnit() {
+    if (!plan || !currentUnit || isSaving || isReadingFile) return;
+    if (hasUnsavedChanges && !window.confirm('更新进度时会一并保存当前资料和笔记，继续吗？')) return;
+    const updated = plan.units.map(u => u === currentUnit ? { ...u, completedOn: localDay() } : u);
+    if (await savePlan({ ...plan, units: updated })) {
+      setView('plan');
+    } else {
+      window.alert('本次进度未保存，原计划仍在。请检查浏览器存储空间后重试。');
+    }
+  }
 
   async function handleImportDocument(file: File) {
     const pendingRequest = view === 'home' ? homeRequest : chat.draft;
@@ -123,6 +159,7 @@ function App() {
 
     const confirmed = window.confirm(
       `删除“${target.title}”、关联笔记及本页对话？\n` +
+        (plan?.units.some(u => u.documentId === id) ? '该资料的计划任务也会移除。' : '') +
         '该资料正在进行的问答会停止，未保存的笔记也会移除。删除结果需要点击保存后才会持久化。',
     );
 
@@ -176,26 +213,34 @@ function App() {
 
         <button
           type="button"
-          aria-expanded={isLibraryOpen}
+          aria-expanded={view === 'workspace' && isLibraryOpen}
           aria-controls="document-library"
           onClick={() => {
             setView('workspace');
-            setIsLibraryOpen(view === 'home' ? true : !isLibraryOpen);
+            setIsLibraryOpen(view !== 'workspace' || !isLibraryOpen);
           }}
         >
           资料
         </button>
+        <button type="button" aria-current={view === 'plan' ? 'page' : undefined}
+          disabled={isReadingFile || isSaving} onClick={() => setView('plan')}>计划</button>
       </nav>
 
       <div
         className={
-          view === 'home'
+          view !== 'workspace'
             ? 'app-main app-main--home'
             : 'app-main'
         }
       >
+        {view === 'plan' && <Suspense fallback={<p role="status">正在打开学习计划…</p>}>
+          <StudyPlanPage documents={documents} selectedId={selectedId} plan={plan}
+          warning={loadError || planWarning} disabled={isSaving || isReadingFile || Boolean(loadError)}
+          hasChanges={hasUnsavedChanges} onSave={savePlan} onOpen={openUnit}
+          onBack={() => setView(selectedDocument ? 'workspace' : 'home')} /></Suspense>}
         {view === 'home' && (
           <HomePage
+            plan={plan} onPlan={() => setView('plan')}
             documents={documents}
             document={selectedDocument}
             request={homeRequest}
@@ -220,9 +265,11 @@ function App() {
             }}
           />
         )}
-        <header className="app-header" hidden={view === 'home'}>
+        <header className="app-header" hidden={view !== 'workspace'}>
           <h1>AI资料研读工作台</h1>
           <p>{selectedDocument?.title ?? '请选择或导入学习资料'}</p>
+          {currentUnit && <button className="finish-unit" type="button" disabled={isSaving || isReadingFile}
+            onClick={finishUnit}><span>{stages[currentUnit.stage].name} · </span>完成任务 ✓</button>}
         </header>
 
         <div
@@ -231,7 +278,7 @@ function App() {
               ? 'workspace workspace--library-open'
               : 'workspace'
           }
-          hidden={view === 'home'}
+          hidden={view !== 'workspace'}
         >
           <DocumentLibrary
             documents={documents}

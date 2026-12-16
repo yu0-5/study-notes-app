@@ -1,3 +1,5 @@
+import type { StudyPlan } from '../../shared/plan';
+import { removePlanSource } from '../utils/planBuilder';
 import { updatePdfs } from '../services/pdfStorage';
 import { useMemo, useRef, useState } from 'react';
 import type { DocumentImportResult, StudyDocument } from '../types/document';
@@ -36,6 +38,8 @@ export function useWorkspace() {
   const noteSnapshot = useMemo(() => serializeNotes(notesById), [notesById]);
   const [savedSnapshot, setSavedSnapshot] = useState({ documentSnapshot, noteSnapshot });
 
+  const [plan, setPlan] = useState(loadResult.plan);
+  const [planWarning, setPlanWarning] = useState(loadResult.planWarning);
   const [saveMessage, setSaveMessage] = useState('');
   const [importMessage, setImportMessage] = useState('');
   const [isReadingFile, setIsReadingFile] = useState(false);
@@ -72,6 +76,7 @@ export function useWorkspace() {
       return { ok: false, message: '正在导入资料，请稍后再试' };
     }
 
+    if (saving.current) return importFailed('正在保存，请稍后再导入');
     const errorMessage = validateTextFile(file);
 
     if (errorMessage) {
@@ -142,7 +147,7 @@ export function useWorkspace() {
   function deleteDocument(id: string): boolean {
     if (
       loadError ||
-      isReadingFile ||
+      isReadingFile || saving.current ||
       !documents.some((doc) => doc.id === id)
     ) {
       return false;
@@ -151,6 +156,7 @@ export function useWorkspace() {
     const remainingDocuments = documents.filter((doc) => doc.id !== id);
 
     setDocuments(remainingDocuments);
+    setPlan(previous => removePlanSource(previous, id));
     setPdfFiles(previous => {
       if (!previous.has(id)) return previous;
       const next = new Map(previous);
@@ -174,18 +180,18 @@ export function useWorkspace() {
     return true;
   }
 
-  async function saveNotes() {
+  async function persist(nextPlan: StudyPlan | undefined): Promise<boolean> {
     if (loadError) {
       setSaveMessage('读取异常尚未解决，暂时无法保存笔记');
-      return;
+      return false;
     }
 
     if (isReadingFile) {
       setSaveMessage('正在读取文件，请稍后保存笔记');
-      return;
+      return false;
     }
 
-    if (saving.current) return;
+    if (saving.current) return false;
     saving.current = true;
     setIsSaving(true);
     const ids = new Set(documents.filter(d => d.format === 'pdf').map(d => d.id));
@@ -194,7 +200,9 @@ export function useWorkspace() {
     try {
       // 先确保新原件已落盘，再提交资料清单。旧原件仅在清单提交后清理。
       if (added.size) await updatePdfs(added, []);
-      saveWorkspace(documents, notesById);
+      saveWorkspace(documents, notesById, nextPlan);
+      setPlan(nextPlan);
+      setPlanWarning(undefined);
       savedPdfIds.current = ids;
       setSavedSnapshot({ documentSnapshot, noteSnapshot });
       setSaveMessage('全部笔记已保存到当前浏览器');
@@ -202,10 +210,12 @@ export function useWorkspace() {
         try { await updatePdfs(new Map(), removed); }
         catch { setSaveMessage('资料和笔记已保存，旧 PDF 缓存清理失败'); }
       }
+      return true;
     } catch (error) {
       if (added.size) await updatePdfs(new Map(), [...added.keys()]).catch(() => {});
       console.error('保存笔记失败', error);
       setSaveMessage('保存失败，修改仍保留在当前页面，请稍后重试');
+      return false;
     } finally {
       saving.current = false;
       setIsSaving(false);
@@ -230,6 +240,9 @@ export function useWorkspace() {
     importDocument,
     updateDocumentNote,
     deleteDocument,
-    saveNotes,
+    plan,
+    planWarning,
+    savePlan: persist,
+    saveNotes: () => persist(plan),
   };
 }

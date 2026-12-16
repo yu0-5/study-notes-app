@@ -9,6 +9,7 @@ export type AgentRecord = { id: string; primaryDocumentId: string; scopeIds: str
 type Active = { id: string; sourceId: string; scopeIds: string[]; controller: AbortController };
 export function useAgentRun(documents: StudyDocument[], selected: StudyDocument | undefined, disabled: boolean) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const prepared = useRef(new Map<string, string>());
   const [scopes, setScopes] = useState<Record<string, string[]>>({});
   const [records, setRecords] = useState<Record<string, AgentRecord[]>>({});
   const [busy, setBusy] = useState<string | null>(null);
@@ -61,6 +62,7 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
   }
   function clearDocument(documentId: string) {
     if (activeRef.current?.scopeIds.includes(documentId)) stop();
+    prepared.current.delete(documentId);
     setRecords(prev => { const next = { ...prev }; delete next[documentId]; return next; });
     setDrafts(prev => { const next = { ...prev }; delete next[documentId]; return next; });
     setRanges(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== documentId)
@@ -70,6 +72,15 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
   const current = records[id] ?? []; const last = current.at(-1);
   return { draft: drafts[id] ?? '', records: current, scope, sourceError, isReplying: busy !== null, replyingTo: busy,
     changeDraft: (text: string, target = selected?.id) => { if (target) setDrafts(prev => ({ ...prev, [target]: text })); },
+    // 打开计划时只准备当前任务的范围和问题，用户仍需主动发送。
+    prepareUnit: (target: string, pages: PageRange | undefined, prompt: string) => {
+      setScopes(prev => ({ ...prev, [target]: [] }));
+      setRanges(prev => ({ ...prev, [target]: pages ? { [target]: pages } : {} }));
+      if (!drafts[target]?.trim() || drafts[target] === prepared.current.get(target)) {
+        prepared.current.set(target, prompt);
+        setDrafts(prev => ({ ...prev, [target]: prompt }));
+      }
+    },
     ranges: ranges[id],
     setRange: (documentId: string, range: PageRange) => {
       setRanges(prev => ({ ...prev, [id]: { ...prev[id], [documentId]: range } }));

@@ -1,4 +1,6 @@
-import { DEFAULT_PROJECT_ID} from '../data/initialProjects';
+import { planSchema, type StudyPlan } from '../../shared/plan';
+import { PAGE_BREAK } from '../../shared/pdf';
+import { DEFAULT_PROJECT_ID } from '../data/initialProjects';
 import type { StudyDocument } from '../types/document';
 import { initialDocuments } from '../data/initialDocuments';
 
@@ -6,6 +8,8 @@ const WORKSPACE_STORAGE_KEY = 'study-workspace-v1';
 const LEGACY_NOTES_STORAGE_KEY = 'study-notes';
 
 type WorkspaceLoadResult = {
+  plan?: StudyPlan;
+  planWarning?: string;
   documents: StudyDocument[];
   notes: Record<string, string>;
   error: string;
@@ -114,7 +118,20 @@ export function loadWorkspace(): WorkspaceLoadResult {
       throw new Error('保存的工作台数据中存在重复的文档 ID');
     }
 
+    // 旧存档没有计划。计划损坏时仍允许打开独立的资料与笔记。
+    const result = planSchema.safeParse(parsed.plan);
+    const pageCounts = new Map<string, number>();
+    const valid = result.success && result.data.units.every(unit => {
+      const source = savedDocuments.find(doc => doc.id === unit.documentId);
+      if (!source) return false;
+      if (source.format !== 'pdf') return !unit.pages;
+      const count = pageCounts.get(source.id) ?? source.content.split(PAGE_BREAK).length;
+      pageCounts.set(source.id, count);
+      return unit.pages && unit.pages.to <= count;
+    });
     return {
+      ...(valid ? { plan: result.data } : parsed.plan === undefined ? {} :
+        { planWarning: '保存的学习计划不完整，已跳过。资料与笔记仍可使用。' }),
       documents: savedDocuments,
       notes: parsed.notes as Record<string, string>,
       error: '',
@@ -133,8 +150,9 @@ export function loadWorkspace(): WorkspaceLoadResult {
 // 由 App 捕获写入异常，并更新页面提示。
 export function saveWorkspace(
   documents: StudyDocument[],
-  notes: Record<string, string>
+  notes: Record<string, string>,
+  plan?: StudyPlan,
 ): void {
-  const json = JSON.stringify({ documents, notes });
+  const json = JSON.stringify({ documents, notes, plan });
   localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
 }

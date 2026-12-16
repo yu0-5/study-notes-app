@@ -1,7 +1,10 @@
+import type { StudyPlan } from '../../shared/plan';
 import type { DocumentImporter, StudyDocument } from '../types/document';
 import { LearningRequestComposer } from './LearningRequestComposer';
 
 type HomePageProps = {
+  plan?: StudyPlan;
+  onPlan: () => void;
   documents: StudyDocument[];
   document: StudyDocument | undefined;
   request: string;
@@ -14,7 +17,7 @@ type HomePageProps = {
 };
 
 export function HomePage({
-  documents, document, request, onRequestChange, disabled, message, onImport, onStart, onOpenDocument,
+  documents, document, plan, onPlan, request, onRequestChange, disabled, message, onImport, onStart, onOpenDocument,
 }: HomePageProps) {
   return (
     <main className="home-page">
@@ -29,6 +32,10 @@ export function HomePage({
             submitDisabled={!document || !request.trim()} attachmentTitle={document?.title} actionLabel="开始研读" />
           {message && <p role="status" className="home-feedback">{message}</p>}
         </section>
+        {plan && <button type="button" className="home-plan" onClick={onPlan} disabled={disabled}>
+          <span>学习计划</span><strong>{plan.goal}</strong>
+          <span>已完成 {plan.units.filter(u => u.completedOn).length} / {plan.units.length} →</span>
+        </button>}
         <section className="home-library" aria-label="已有资料">
           <div className="home-library-heading"><h2>最近资料</h2><span>{documents.length} 份资料</span></div>
           {documents.length === 0 ? <p className="home-empty">还没有资料，点击 ＋ 上传第一份学习材料。</p> : (

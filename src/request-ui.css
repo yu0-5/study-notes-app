@@ -200,3 +200,21 @@ html:root {
   .assistant-welcome p { font-size: 14px; }
   .assistant-welcome ol { display: none; }
 }
+
+.home-plan, .finish-unit {
+  color: #5c49bf; background: white; border: 1px solid #ded9fc;
+  padding: 8px 12px; margin-left: auto; cursor: pointer; border-radius: 9px; flex: none;
+}
+.home-plan {
+  display: flex; text-align: left; align-items: center; gap: 14px; width: 100%;
+  padding: 16px 22px; margin-top: 32px; border-radius: 14px;
+}
+.home-plan > span { flex: none; font-size: 13px; }
+.home-plan strong { flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; color: #33304b; }
+.home-plan + .home-library { margin-top: 16px; }
+.home-plan:hover, .finish-unit:hover { background: #f5f3ff; }
+@media (max-width: 620px) {
+  .finish-unit span, .home-plan > span:first-child { display: none; }
+  .app-header:has(.finish-unit) h1 { display: none; }
+  .app-header:has(.finish-unit) p { padding: 0; border: none; font-size: 13px; }
+}
