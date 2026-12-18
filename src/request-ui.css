@@ -219,3 +219,18 @@ html:root {
   .app-header:has(.finish-unit) h1 { display: none; }
   .app-header:has(.finish-unit) p { padding: 0; border: none; font-size: 13px; }
 }
+
+/* 短视口：改为页面整体滚动，避免固定行高把输入区与发送按钮裁出视口。 */
+@media (max-height: 640px) {
+  #root { height: auto; min-height: 100dvh; }
+  .app-shell { height: auto; min-height: 100dvh; }
+  .app-main { grid-template-rows: 56px auto; }
+  .workspace, .workspace--library-open { overflow: visible; }
+  .workspace > .workspace-column { overflow: visible; }
+  .right-workspace-panel { overflow: visible; }
+  /* 消息区自身滚动，输入框和发送按钮始终位于文档流内、随页面可达。 */
+  .ai-assistant-panel > .chat-messages { flex: 0 1 auto; min-height: 80px; max-height: 42vh; }
+}
+@media (max-width: 800px) and (max-height: 640px) {
+  .workspace, .workspace--library-open { grid-template-rows: minmax(120px, 30vh) auto; }
+}
