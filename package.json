@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:all": "node scripts/dev-all.mjs",
+    "demo": "node scripts/dev-all.mjs --demo",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",

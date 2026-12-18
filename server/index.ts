@@ -14,12 +14,15 @@ import { jsonBodyParser } from './middleware/jsonBody.js';
 import { createCardRouter } from './routes/cards.js';
 import { createQuizRouter } from './routes/quizzes.js';
 import { createAgentRouter } from './routes/agentRuns.js';
+import { demoAgentModel } from './agent/demoModel.js';
 
 const envPath = new URL('../.env', import.meta.url);
 
 if (existsSync(envPath)) {
   loadEnvFile(envPath);
 }
+// DEMO_MODE=1 时仅替换 Agent 模型为内置离线替身，其余运行时、工具与 SSE 链路不变。
+const demoMode = process.env.DEMO_MODE === '1';
 const app = express();
 const PORT = 3001;
 
@@ -101,7 +104,7 @@ app.use(createStudyChatRouter({
 }));
 app.use(createStudyChatRouter({ path: '/api/notes/organize/stream', schema: noteOrganizationSchema,
   stream: streamOrganizeNotes, acquire: acquireModelTask }));
-app.use(createAgentRouter({ acquire: acquireModelTask }));
+app.use(createAgentRouter({ acquire: acquireModelTask, model: demoMode ? demoAgentModel : undefined }));
 app.use(createCardRouter({ acquire: acquireModelTask }));
 app.use(createQuizRouter({ acquire: acquireModelTask }));
 
@@ -338,4 +341,5 @@ app.post('/api/generations/stream', async (request, response) => {
 
 app.listen(PORT, '127.0.0.1', () => {
   console.log(`后端已启动：http://127.0.0.1:${PORT}`);
+  if (demoMode) console.log('演示模式：Agent 使用内置离线模型，不调用 DeepSeek，无需 API 密钥。');
 });

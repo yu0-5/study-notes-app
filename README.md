@@ -42,6 +42,12 @@ React / TypeScript / Express 的本地资料学习项目，现已加入受限工
 4. POST /api/quizzes 仅返回题面和试卷标识等信息。服务端单进程临时保留最近 64 份试卷，最长有效期 2 小时，服务重启后失效。刷新浏览器会丢失当前试卷。全部作答后通过 POST /api/quizzes/grade 交卷，服务端按答案键判分。相同答案可重试，不允许改答。浏览器复算正确数，核对原文与页码后展示解析。
 5. 答错的题按资料归入错题本。点击“保存错题及工作台”将错题与资料、笔记和计划一起保存在当前浏览器。可离线重做，核对后手动移除，再保存。删除资料会同步清理关联错题。自测成绩不会自动修改计划完成状态。
 
+## 闪卡与间隔复习
+
+1. 在资料原文或 AI 讲解中选中一段文字，或在随堂测验的解析里点击“制成闪卡”，可让模型根据引文生成问题和答案，也可手动填写。
+2. 在“复习”页按到期时间排序复习：先回忆，再翻面核对，按忘记 / 困难 / 记得 / 轻松评分，FSRS 算法安排下次复习时间，新卡首次评分时初始化调度。
+3. “回看原文”可跳转到对应资料或 PDF 页码；卡片库支持按资料筛选、删除。点击“保存”后闪卡与复习进度随工作台一起保存在当前浏览器，删除资料会同步清理关联闪卡。
+
 ## 本地启动
 
 需要 Node.js 24 和 npm。项目目录为 `E:\workspace\2026\study-notes-app`。
@@ -72,7 +78,23 @@ npm.cmd run dev:server
 npm.cmd run dev -- --host 127.0.0.1
 ```
 
+也可以只开一条命令，同时启动前后端：
+
+```powershell
+npm.cmd run dev:all
+```
+
 打开前端显示的地址，通常为 http://127.0.0.1:5173。Vite 将 /api 代理到 http://127.0.0.1:3001，后端仅监听本机。健康检查为 GET /api/health。
+
+### 免密钥演示（面试 / 离线）
+
+没有 DeepSeek 密钥时，可用一条命令启动完整演示：
+
+```powershell
+npm.cmd run demo
+```
+
+`DEMO_MODE=1` 只把 Agent 的模型替换为内置离线替身，**仍然经过真实的 Agent 循环、工具执行、引用校验、SSE 与前端状态机**，可展示执行步骤、带引用的报告、引用回跳、笔记整理等流程，但不会调用大模型、不消耗额度。笔记整理、测验和闪卡 AI 建议等其它模型入口仍需真实密钥，演示模式下会明确报错。启动前请先关闭已运行的 `dev:server` / `dev:all`，避免 3001 端口被旧进程占用。
 
 ## 使用 Agent
 
@@ -128,6 +150,14 @@ src/services/pdfDocument.ts          PDF.js 按需加载和文本提取
 src/services/pdfStorage.ts           IndexedDB 原件读写与清理
 shared/pdf.ts                        PDF 分页、版本绑定和引用页码校验
 src/components/NoteOrganization.tsx  整理候选、过期保护与条件撤销
+src/components/ReviewPage.tsx        闪卡复习队列、评分与回看原文
+src/components/FlashcardDialog.tsx    闪卡创建与 AI 建议
+src/hooks/useReviewClock.ts          到期闪卡计时
+src/utils/review.ts                  FSRS 调度与复习队列
+shared/cards.ts                      闪卡与复习调度数据契约
+server/routes/cards.ts               闪卡 AI 建议接口
+server/agent/demoModel.ts            免密钥演示模型（仅 DEMO_MODE）
+scripts/dev-all.mjs                  一条命令同时启动前后端
 ```
 
 主学习入口是 POST /api/agent/runs/stream，笔记整理是 POST /api/notes/organize/stream。历史 /api/chats/stream、generation 服务与测试保留兼容，页面不提供模拟模式或引擎下拉框。
