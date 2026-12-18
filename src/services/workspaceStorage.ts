@@ -20,7 +20,27 @@ type WorkspaceLoadResult = {
   documents: StudyDocument[];
   notes: Record<string, string>;
   error: string;
+  // 读取时存档的修订号，保存时用于发现其他标签页的并发修改。
+  revision: number;
 };
+
+// 旧存档没有 revision 时视为 0；每次成功写入自增，跨标签页据此识别过期快照。
+export function workspaceRevision(value: string | null): number {
+  if (value === null) return 0;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    const revision = isRecord(parsed) ? parsed.revision : undefined;
+    return typeof revision === 'number' && Number.isInteger(revision) && revision >= 0 ? revision : 0;
+  } catch {
+    // 损坏的存档按未知修订处理，交给 loadWorkspace 的保护逻辑拦截保存。
+    return 0;
+  }
+}
+
+// 仅在保存时调用，比较本次加载的快照是否已被其他标签页推进。
+export function workspaceChangedSince(revision: number): boolean {
+  return workspaceRevision(localStorage.getItem(WORKSPACE_STORAGE_KEY)) !== revision;
+}
 
 type NotesLoadResult = {
   notes: Record<string, string>;
@@ -65,6 +85,7 @@ function loadNotes(): NotesLoadResult {
 }
 
 export function loadWorkspace(): WorkspaceLoadResult {
+  const revision = workspaceRevision(localStorage.getItem(WORKSPACE_STORAGE_KEY));
   try {
     const savedContent = localStorage.getItem(WORKSPACE_STORAGE_KEY);
 
@@ -75,6 +96,7 @@ export function loadWorkspace(): WorkspaceLoadResult {
         documents: initialDocuments,
         notes: oldResult.notes,
         error: oldResult.error,
+        revision,
       };
     }
 
@@ -171,6 +193,7 @@ export function loadWorkspace(): WorkspaceLoadResult {
       documents: savedDocuments,
       notes: parsed.notes as Record<string, string>,
       error: '',
+      revision,
     };
   } catch (error) {
     console.error('读取工作台失败', error);
@@ -179,18 +202,30 @@ export function loadWorkspace(): WorkspaceLoadResult {
       documents: initialDocuments,
       notes: {},
       error: '读取工作台失败，编辑和保存已暂停，请排查后刷新重试',
+      revision,
     };
   }
 }
 
-// 由 App 捕获写入异常，并更新页面提示。
+// 写入成功后返回新的修订号；存储异常时返回 null，由调用方保留未保存状态。
 export function saveWorkspace(
   documents: StudyDocument[],
   notes: Record<string, string>,
   plan?: StudyPlan,
   mistakes?: Mistake[],
   cards?: Flashcard[],
-): void {
-  const json = JSON.stringify({ documents, notes, plan, cards: cards?.length ? cards : undefined, mistakes: mistakes?.length ? mistakes : undefined });
-  localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
+): number | null {
+  const revision = workspaceRevision(localStorage.getItem(WORKSPACE_STORAGE_KEY)) + 1;
+  const json = JSON.stringify({
+    revision, documents, notes, plan,
+    cards: cards?.length ? cards : undefined,
+    mistakes: mistakes?.length ? mistakes : undefined,
+  });
+  try {
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
+  } catch (error) {
+    console.error('保存工作台失败', error);
+    return null;
+  }
+  return revision;
 }

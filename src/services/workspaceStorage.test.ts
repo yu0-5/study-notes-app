@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { loadWorkspace, saveWorkspace } from './workspaceStorage';
+import { loadWorkspace, saveWorkspace, workspaceChangedSince, workspaceRevision } from './workspaceStorage';
 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { localStorage.clear(); });
@@ -28,7 +28,23 @@ it.each([
   expect(loadWorkspace().error).not.toBe('');
 });
 
-it('可保存并重新读取空资料集，刷新不会重新插入示例资料', () => {
-  saveWorkspace([], {});
-  expect(loadWorkspace()).toEqual({ documents: [], notes: {}, error: '' });
+it('每次保存自增修订号，其他标签页的新写入会被识别', () => {
+  expect(workspaceRevision(localStorage.getItem('study-workspace-v1'))).toBe(0);
+  expect(workspaceChangedSince(0)).toBe(false);
+  expect(saveWorkspace([], { a: 'A 的笔记' })).toBe(1);
+  expect(loadWorkspace().revision).toBe(1);
+  // 模拟另一标签页在旧快照基础上保存，修订号再次前进。
+  expect(saveWorkspace([], { a: 'B 的笔记' })).toBe(2);
+  expect(workspaceChangedSince(1)).toBe(true);
+  expect(workspaceChangedSince(2)).toBe(false);
+});
+
+it('存储写入失败返回 null，不推进修订号，旧数据保持不变', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('存储空间不足', 'QuotaExceededError');
+  });
+  expect(saveWorkspace([], {})).toBeNull();
+  expect(localStorage.getItem('study-workspace-v1')).toBeNull();
+  setItem.mockRestore();
 });

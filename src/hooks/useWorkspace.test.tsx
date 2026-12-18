@@ -89,3 +89,36 @@ it('删除 PDF 后清单保存失败保留旧原件，仅在重试成功后清�
   expect(update).toHaveBeenCalledWith(new Map(), ['lecture']);
   expect(result.current.hasUnsavedChanges).toBe(false);
 });
+
+it('检测到其他标签页已保存后拒绝覆盖，保留本页修改', async () => {
+  const first = renderHook(useWorkspace);
+  const id = first.result.current.selectedId;
+  act(() => { first.result.current.updateDocumentNote(id, '标签页 A 的笔记'); });
+  await act(async () => { expect(await first.result.current.saveNotes()).toBe(true); });
+  expect(first.result.current.hasUnsavedChanges).toBe(false);
+
+  // 标签页 B 在 A 保存后打开，读取到 revision=1 的快照。
+  const second = renderHook(useWorkspace);
+  expect(second.result.current.note).toBe('标签页 A 的笔记');
+  act(() => { second.result.current.updateDocumentNote(id, '标签页 B 的笔记'); });
+
+  // 标签页 A 再次保存，推进存档版本；B 的快照随即过期。
+  act(() => { first.result.current.updateDocumentNote(id, '标签页 A 的第二次修改'); });
+  await act(async () => { expect(await first.result.current.saveNotes()).toBe(true); });
+
+  await act(async () => { expect(await second.result.current.saveNotes()).toBe(false); });
+  const saved = JSON.parse(localStorage.getItem('study-workspace-v1')!);
+  expect(saved.notes[id]).toBe('标签页 A 的第二次修改');
+  expect(second.result.current.note).toBe('标签页 B 的笔记');
+  expect(second.result.current.hasUnsavedChanges).toBe(true);
+  expect(second.result.current.loadError).toContain('另一个标签页');
+  expect(second.result.current.saveMessage).toContain('另一个标签页');
+
+  // 模拟浏览器向 B 派发 storage 事件，也会进入冲突保护态。
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'study-workspace-v1', storageArea: localStorage,
+    }));
+  });
+  expect(second.result.current.loadError).toContain('另一个标签页');
+});
