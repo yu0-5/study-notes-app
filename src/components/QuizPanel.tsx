@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { counts, mistakeKey, type Mistake } from '../../shared/quiz';
+import { useEffect, useMemo, useRef } from 'react';
+import { counts, mistakeKey, type Mistake, type SolvedQuestion } from '../../shared/quiz';
 import { PAGE_BREAK } from '../../shared/pdf';
 import { agentScopeError, type PageRange, type ScopedDocument } from '../utils/agentInput';
 import { pageLabel } from '../utils/planBuilder';
@@ -20,13 +20,15 @@ export type QuizPanelProps = {
   dirty: boolean;
   saveMessage: string;
   onSave: () => Promise<boolean>;
+  onCard: (question: SolvedQuestion) => void;
   onForget: (key: string) => void;
 };
 
-export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, modelBusy, mistakes, dirty, saveMessage, onSave, onForget }: QuizPanelProps) {
+export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, modelBusy, mistakes, dirty, saveMessage, onSave, onForget, onCard }: QuizPanelProps) {
   const root = useRef<HTMLElement>(null);
-  const [review, setReview] = useState(false);
-  const [index, setIndex] = useState(0);
+  const { index, review } = quiz.session;
+  const setIndex = (index: number) => quiz.patch({ index });
+  const setReview = (review: boolean) => quiz.patch({ review });
   const { attempt, grade, error, answers, count, focus, submitted } = quiz.session;
   const paper = attempt?.paper;
   const ownTask = quiz.busy?.id === source.id;
@@ -44,7 +46,7 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
   }, [active, grade, review, paper]);
   function reset() {
     if (grade || !answered || window.confirm('结束当前测验？尚未提交的作答会被清除。')) {
-      quiz.reset(); setIndex(0);
+      quiz.reset();
     }
   }
 
@@ -62,7 +64,7 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
     {review ? <>
       <p>仅显示本份资料的错题。重做与核对答案无需调用模型。</p>
       {!mistakes.length && <h3>这份资料还没有错题</h3>}
-      {mistakes.map(item => <Review key={mistakeKey(item.question)} item={item} disabled={disabled} onPage={onPage} onForget={onForget} />)}
+      {mistakes.map(item => <Review onCard={onCard} key={mistakeKey(item.question)} item={item} disabled={disabled} onPage={onPage} onForget={onForget} />)}
     </> : <>
       {error && <p role="alert">{error}</p>}
       {changedRange && <p role="alert">本卷使用之前的页码范围。当前选择为 {pageLabel(scope)}，请重新出题以使用新范围。</p>}
@@ -86,7 +88,7 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
           {counts.map(n => <button type="button" key={n} aria-pressed={n === count} onClick={() => quiz.patch({ count: n })}>{n} 题</button>)}
         </div>
         <button className="quiz-primary" type="button" disabled={!!problem || !!quiz.busy || modelBusy || disabled}
-          onClick={() => { setIndex(0); void quiz.generate(source); }}>生成测验</button>
+          onClick={() => { void quiz.generate(source); }}>生成测验</button>
         {problem ? <p role="alert">{problem.replace('在“本次研读”中', '在上方').replace('展开“本次研读”', '')}</p>
           : <p>{modelBusy || quiz.busy ? '已有任务进行中，请稍后再试。' :
             '将选定范围内的文字片段发给 DeepSeek，最多调用两次。只保留有原文依据且两次答案一致的题目。'}</p>}
@@ -116,7 +118,7 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
         <p>答案由模型生成并复核，仍可能出错。请结合下方原文判断。</p>
         {grade.questions.map((question, i) => <article key={i}>
           <h3>{i + 1}. {question.stem}</h3>
-          <Explanation question={question} picked={answers[i]!} onPage={onPage} />
+          <Explanation onCard={onCard} question={question} picked={answers[i]!} onPage={onPage} />
         </article>)}
       </div>}
     </>}

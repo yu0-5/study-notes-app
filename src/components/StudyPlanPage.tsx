@@ -14,6 +14,8 @@ type Props = {
   hasChanges: boolean;
   onSave: (plan?: StudyPlan) => Promise<boolean>;
   onOpen: (unit: PlanUnit) => void;
+  onCards: () => void;
+  dueCards: number;
   onBack: () => void;
 };
 
@@ -160,7 +162,7 @@ function PlanEditor({ documents, selectedId, today, plan, adjusting, disabled, o
   </div>;
 }
 
-export function StudyPlanPage({ documents, selectedId, plan, warning, disabled, hasChanges, onSave, onOpen, onBack }: Props) {
+export function StudyPlanPage({ documents, selectedId, plan, warning, disabled, hasChanges, onSave, onOpen, onBack, onCards, dueCards }: Props) {
   const today = useToday();
   const [mode, setMode] = useState<'create' | 'adjust' | 'view'>('view');
   const [filter, setFilter] = useState<'all' | 'due' | 'pending'>('all');
@@ -204,6 +206,7 @@ export function StudyPlanPage({ documents, selectedId, plan, warning, disabled, 
         <h1>学习计划</h1><span>{displayDay(today)}</span>
         <button type="button" onClick={onBack}>返回研读 →</button>
       </header>
+      {dueCards > 0 && <p><button type="button" onClick={onCards}>到期闪卡 · {dueCards} 张，开始复习 →</button></p>}
       {(error || warning) && <p role="alert">{error || warning}</p>}
       {!documents.length ? <div className="plan-card">请先从首页导入学习资料，再来制定计划。</div> :
         !plan || mode !== 'view' ? <PlanEditor key={mode} documents={documents} selectedId={selectedId} today={today}

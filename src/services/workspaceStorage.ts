@@ -1,3 +1,5 @@
+import { flashcardSchema, cardKey, type Flashcard } from '../../shared/cards';
+import { createQuoteChecker } from '../utils/sourceQuote';
 import { mistakeSchema, type Mistake } from '../../shared/quiz';
 import { planSchema, type StudyPlan } from '../../shared/plan';
 import { PAGE_BREAK } from '../../shared/pdf';
@@ -9,6 +11,8 @@ const WORKSPACE_STORAGE_KEY = 'study-workspace-v1';
 const LEGACY_NOTES_STORAGE_KEY = 'study-notes';
 
 type WorkspaceLoadResult = {
+  cards?: Flashcard[];
+  cardWarning?: string;
   mistakes?: Mistake[];
   mistakeWarning?: string;
   plan?: StudyPlan;
@@ -122,7 +126,7 @@ export function loadWorkspace(): WorkspaceLoadResult {
     }
 
     // 旧存档没有计划。计划损坏时仍允许打开独立的资料与笔记。
-    const byId = new Map(savedDocuments.map(d => [d.id, d]));
+    const hasQuote = createQuoteChecker(savedDocuments);
     const rawMistakes: unknown[] = Array.isArray(parsed.mistakes) ? parsed.mistakes : [];
     const mistakes: Mistake[] = [];
     const pageCounts = new Map<string, number>();
@@ -130,14 +134,21 @@ export function loadWorkspace(): WorkspaceLoadResult {
       const entry = mistakeSchema.safeParse(raw);
       if (!entry.success) continue;
       const { documentId, page } = entry.data.question.evidence;
-      const doc = byId.get(documentId);
-      if (!doc) continue;
-      if (doc.format === 'pdf') {
-        const count = pageCounts.get(doc.id) ?? doc.content.split(PAGE_BREAK).length;
-        pageCounts.set(doc.id, count);
-        if (!page || page > count) continue;
-      } else if (page) continue;
+      if (!hasQuote(documentId, page, entry.data.question.quote)) continue;
       mistakes.push(entry.data);
+    }
+    const rawCards: unknown[] = Array.isArray(parsed.cards) ? parsed.cards : [];
+    const cards: Flashcard[] = [];
+    const cardIds = new Set<string>();
+    const fronts = new Set<string>();
+    for (const raw of rawCards) {
+      const entry = flashcardSchema.safeParse(raw);
+      if (!entry.success) continue;
+      const card = entry.data;
+      if (cardIds.has(card.id) || fronts.has(cardKey(card)) || !hasQuote(card.documentId, card.page, card.quote)) continue;
+      cardIds.add(card.id);
+      fronts.add(cardKey(card));
+      cards.push(card);
     }
     const result = planSchema.safeParse(parsed.plan);
     const valid = result.success && result.data.units.every(unit => {
@@ -149,6 +160,9 @@ export function loadWorkspace(): WorkspaceLoadResult {
       return unit.pages && unit.pages.to <= count;
     });
     return {
+      ...(cards.length ? { cards } : {}),
+      ...(parsed.cards !== undefined && (!Array.isArray(parsed.cards) || cards.length !== rawCards.length)
+        ? { cardWarning: '部分闪卡重复、格式异常或原文不匹配，已跳过。' } : {}),
       ...(mistakes.length ? { mistakes } : {}),
       ...(parsed.mistakes !== undefined && (!Array.isArray(parsed.mistakes) || mistakes.length !== rawMistakes.length)
         ? { mistakeWarning: '部分错题无法恢复，已跳过异常记录。' } : {}),
@@ -175,7 +189,8 @@ export function saveWorkspace(
   notes: Record<string, string>,
   plan?: StudyPlan,
   mistakes?: Mistake[],
+  cards?: Flashcard[],
 ): void {
-  const json = JSON.stringify({ documents, notes, plan, mistakes: mistakes?.length ? mistakes : undefined });
+  const json = JSON.stringify({ documents, notes, plan, cards: cards?.length ? cards : undefined, mistakes: mistakes?.length ? mistakes : undefined });
   localStorage.setItem(WORKSPACE_STORAGE_KEY, json);
 }

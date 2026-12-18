@@ -1,3 +1,4 @@
+import type { Flashcard } from '../../shared/cards';
 import { mistakeKey, recordMistakes, type Choice, type SolvedQuestion } from '../../shared/quiz';
 import type { StudyPlan } from '../../shared/plan';
 import { removePlanSource } from '../utils/planBuilder';
@@ -37,6 +38,7 @@ export function useWorkspace() {
   // PDF 提取文本可能很长，编辑笔记时复用已有的资料快照。
   const documentSnapshot = useMemo(() => JSON.stringify(documents), [documents]);
   const noteSnapshot = useMemo(() => serializeNotes(notesById), [notesById]);
+  const [cards, setCards] = useState(loadResult.cards ?? []);
   const [mistakes, setMistakes] = useState(loadResult.mistakes ?? []);
   const mistakeSnapshot = useMemo(() => JSON.stringify(mistakes), [mistakes]);
   const [savedSnapshot, setSavedSnapshot] = useState({ documentSnapshot, noteSnapshot, mistakeSnapshot });
@@ -161,6 +163,7 @@ export function useWorkspace() {
 
     setDocuments(remainingDocuments);
     setMistakes(previous => previous.filter(m => m.question.evidence.documentId !== id));
+    setCards(previous => previous.filter(card => card.documentId !== id));
     setPlan(previous => removePlanSource(previous, id));
     setPdfFiles(previous => {
       if (!previous.has(id)) return previous;
@@ -185,7 +188,7 @@ export function useWorkspace() {
     return true;
   }
 
-  async function persist(nextPlan: StudyPlan | undefined): Promise<boolean> {
+  async function persist(nextPlan: StudyPlan | undefined, nextCards = cards): Promise<boolean> {
     if (loadError) {
       setSaveMessage('读取异常尚未解决，暂时无法保存笔记');
       return false;
@@ -205,7 +208,8 @@ export function useWorkspace() {
     try {
       // 先确保新原件已落盘，再提交资料清单。旧原件仅在清单提交后清理。
       if (added.size) await updatePdfs(added, []);
-      saveWorkspace(documents, notesById, nextPlan, mistakes);
+      saveWorkspace(documents, notesById, nextPlan, mistakes, nextCards);
+      setCards(nextCards);
       setPlan(nextPlan);
       setPlanWarning(undefined);
       savedPdfIds.current = ids;
@@ -256,7 +260,9 @@ export function useWorkspace() {
       setMistakes(prev => prev.filter(item => mistakeKey(item.question) !== key));
       setSaveMessage('');
     },
-    savePlan: persist,
+    cards, cardWarning: loadResult.cardWarning,
+    saveCards: (next: Flashcard[]) => persist(plan, next),
+    savePlan: (next?: StudyPlan) => persist(next),
     saveNotes: () => persist(plan),
   };
 }

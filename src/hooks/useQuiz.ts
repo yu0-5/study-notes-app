@@ -5,6 +5,8 @@ import { createAgentInput, type ScopedDocument } from '../utils/agentInput';
 import { requestQuiz, submitQuiz } from '../services/quizApi';
 
 type Session = {
+  index: number;
+  review: boolean;
   count: QuizRequest['count'];
   focus: string;
   answers: Partial<Record<number, Choice>>;
@@ -13,7 +15,7 @@ type Session = {
   error?: string;
   submitted?: boolean;
 };
-const initial: Session = { count: 3, focus: '', answers: {} };
+const initial: Session = { index: 0, review: false, count: 3, focus: '', answers: {} };
 
 export function useQuiz(id: string, recordAnswers: (questions: SolvedQuestion[], choices: Choice[]) => void) {
   const [sessions, setSessions] = useState<Record<string, Session>>({});
@@ -57,7 +59,7 @@ export function useQuiz(id: string, recordAnswers: (questions: SolvedQuestion[],
       const { documents: [source] } = await createAgentInput(id, [doc], '随堂测验', []);
       signal.throwIfAborted();
       const paper = await requestQuiz({ document: source, focus: session.focus, count: session.count }, signal);
-      return { attempt: { paper, source }, answers: {}, grade: undefined };
+      return { index: 0, attempt: { paper, source }, answers: {}, grade: undefined };
     });
   }
   function submit() {
@@ -73,7 +75,7 @@ export function useQuiz(id: string, recordAnswers: (questions: SolvedQuestion[],
   }
   return {
     session, busy, patch, generate, submit, stop,
-    reset: () => patch({ attempt: undefined, grade: undefined, submitted: false, error: undefined, answers: {} }),
+    reset: () => patch({ index: 0, attempt: undefined, grade: undefined, submitted: false, error: undefined, answers: {} }),
     clearDocument(key: string) {
       if (active.current?.id === key) stop();
       setSessions(prev => { const next = { ...prev }; delete next[key]; return next; });

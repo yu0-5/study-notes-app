@@ -16,6 +16,7 @@ html:root {
 .app-rail { background: #fff; gap: 14px; padding-top: 22px; }
 .app-brand { display: grid; place-items: center; width: 38px; height: 38px; margin-bottom: 22px; border-radius: 12px; background: linear-gradient(145deg,#9584ff,#6851e4); color: #fff; font-size: 23px; box-shadow: 0 4px 10px #7260df22; }
 .app-rail button { border-color: transparent; background: transparent; font-size: 13px; min-height: 42px; }
+.review-count { display: block; width: fit-content; margin: 2px auto 0; background: #6552dd; color: white; font-size: 11px; border-radius: 12px; padding: 0 6px; }
 .app-rail button:is([aria-current="page"],[aria-expanded="true"]) { color: #6a55d7; background: #f0edff; border-color: transparent; }
 .app-main { grid-template-rows: 62px minmax(0,1fr); }
 .app-header { gap: 22px; padding: 0 26px; }

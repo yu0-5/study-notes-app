@@ -19,6 +19,11 @@ import { AgentAssistantPanel } from './components/AgentAssistantPanel';
 import { SelectionNoteAction } from './components/SelectionNoteAction';
 import { downloadMarkdownNote, type NoteExportResult } from './utils/noteExport';
 
+import type { SolvedQuestion } from '../shared/quiz';
+import { useReviewClock } from './hooks/useReviewClock';
+
+const ReviewPage = lazy(() => import('./components/ReviewPage'));
+const FlashcardDialog = lazy(() => import('./components/FlashcardDialog'));
 const QuizPanel = lazy(async () => ({ default: (await import('./components/QuizPanel')).QuizPanel }));
 const StudyPlanPage = lazy(async () => ({ default: (await import('./components/StudyPlanPage')).StudyPlanPage }));
 
@@ -41,6 +46,7 @@ function App() {
     importDocument,
     updateDocumentNote,
     deleteDocument,
+    cards, cardWarning, saveCards,
     plan, planWarning, savePlan,
     mistakes, mistakesDirty, recordAnswers, forgetMistake,
     saveNotes: handleSaveWorkspace,
@@ -79,7 +85,10 @@ function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
-  const [view, setView] = useState<'home' | 'workspace' | 'plan'>('home');
+  const { now, dueCards } = useReviewClock(cards);
+  const [editor, setEditor] = useState<{ question?: SolvedQuestion }>();
+  const cardDisabled = Boolean(loadError) || isReadingFile || isSaving;
+  const [view, setView] = useState<'home' | 'workspace' | 'plan' | 'cards'>('home');
   const [activePanel, setActivePanel] = useState<RightPanel>('ai');
   const [homeRequest, setHomeRequest] = useState('');
 
@@ -165,6 +174,7 @@ function App() {
 
     const confirmed = window.confirm(
       `删除“${target.title}”、关联笔记及本页对话？\n` +
+        (cards.some(c => c.documentId === id) ? '该资料的闪卡和复习进度也会移除。' : '') +
         (mistakes.some(m => m.question.evidence.documentId === id) ? '该资料的错题也会移除。' : '') +
         (plan?.units.some(u => u.documentId === id) ? '该资料的计划任务也会移除。' : '') +
         '该资料正在进行的问答会停止，未保存的笔记也会移除。删除结果需要点击保存后才会持久化。',
@@ -232,7 +242,14 @@ function App() {
         </button>
         <button type="button" aria-current={view === 'plan' ? 'page' : undefined}
           disabled={isReadingFile || isSaving} onClick={() => setView('plan')}>计划</button>
+        <button type="button" aria-current={view === 'cards' ? 'page' : undefined}
+          onClick={() => setView('cards')}>复习{dueCards > 0 && <span aria-hidden="true" className="review-count">{dueCards}</span>}</button>
       </nav>
+      {editor && <Suspense fallback={<p role="status">正在打开制卡窗口…</p>}>
+        <FlashcardDialog question={editor.question} documents={documents} selectedId={selectedId}
+          initialPage={pageNumbers[selectedId]} cards={cards} disabled={cardDisabled}
+          hasChanges={hasUnsavedChanges} onClose={() => setEditor(undefined)} onSave={saveCards} />
+      </Suspense>}
 
       <div
         className={
@@ -241,8 +258,19 @@ function App() {
             : 'app-main'
         }
       >
+        {view === 'cards' && <Suspense fallback={<p role="status">正在打开复习页…</p>}>
+          <ReviewPage cards={cards} now={now} documents={documents} warning={loadError || cardWarning}
+            disabled={cardDisabled || !!editor} hasChanges={hasUnsavedChanges} onSave={saveCards}
+            onCreate={() => setEditor({})} onHome={() => setView('home')}
+            onSource={({ documentId, page }) => {
+              openDocument(documentId);
+              if (page) setPageNumbers(prev => ({ ...prev, [documentId]: page }));
+              setIsLibraryOpen(false);
+              setView('workspace');
+            }} />
+        </Suspense>}
         {view === 'plan' && <Suspense fallback={<p role="status">正在打开学习计划…</p>}>
-          <StudyPlanPage documents={documents} selectedId={selectedId} plan={plan}
+          <StudyPlanPage dueCards={dueCards} onCards={() => setView('cards')} documents={documents} selectedId={selectedId} plan={plan}
           warning={loadError || planWarning} disabled={isSaving || isReadingFile || Boolean(loadError)}
           hasChanges={hasUnsavedChanges} onSave={savePlan} onOpen={openUnit}
           onBack={() => setView(selectedDocument ? 'workspace' : 'home')} /></Suspense>}
@@ -310,7 +338,7 @@ function App() {
             onPanelChange={setActivePanel}
             quizPanel={activePanel !== 'quiz' ? null : !quizSource ? <p>请先导入或选择一份学习资料。</p> :
               <Suspense fallback={<p role="status">正在打开测验…</p>}>
-                <QuizPanel key={selectedId} quiz={quiz} source={quizSource} range={chat.ranges?.[selectedId]}
+                <QuizPanel onCard={question => setEditor({ question })} key={selectedId} quiz={quiz} source={quizSource} range={chat.ranges?.[selectedId]}
                   onRange={range => chat.setRange(selectedId, range)}
                   onPage={page => {
                     setReferenceId('');

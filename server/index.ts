@@ -11,6 +11,7 @@ import { createStudyChatRouter } from './routes/studyChat.js';
 import { noteOrganizationSchema, streamOrganizeNotes } from './services/organizeNotes.js';
 import { streamStudyChat } from './services/studyChat.js';
 import { jsonBodyParser } from './middleware/jsonBody.js';
+import { createCardRouter } from './routes/cards.js';
 import { createQuizRouter } from './routes/quizzes.js';
 import { createAgentRouter } from './routes/agentRuns.js';
 
@@ -101,6 +102,7 @@ app.use(createStudyChatRouter({
 app.use(createStudyChatRouter({ path: '/api/notes/organize/stream', schema: noteOrganizationSchema,
   stream: streamOrganizeNotes, acquire: acquireModelTask }));
 app.use(createAgentRouter({ acquire: acquireModelTask }));
+app.use(createCardRouter({ acquire: acquireModelTask }));
 app.use(createQuizRouter({ acquire: acquireModelTask }));
 
 app.post('/api/generations', async (request, response) => { 
