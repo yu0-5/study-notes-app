@@ -1,21 +1,47 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { streamAgent } from '../services/agentApi';
+import { readSession, writeSession } from '../services/sessionState';
 import { agentScopeError, createAgentInput, scopePdf, type PageRange } from '../utils/agentInput';
 import type { StudyDocument } from '../types/document';
 import type { AgentEvent, AgentRunRequest, RunStatus, StudyReport } from '../../shared/agent';
+
+const SESSION_KEY = 'study-agent-session';
+type AgentSession = {
+  drafts?: Record<string, string>;
+  scopes?: Record<string, string[]>;
+  ranges?: Record<string, Record<string, PageRange>>;
+  records?: Record<string, AgentRecord[]>;
+};
+
+// 研读记录只在会话内恢复：刷新保留报告与草稿，关闭标签页即清除。
+function loadAgentSession(): AgentSession {
+  const saved = readSession<AgentSession>(SESSION_KEY);
+  if (!saved || typeof saved !== 'object') return {};
+  const records = Object.fromEntries(Object.entries(saved.records ?? {}).map(([id, list]) => [id,
+    (Array.isArray(list) ? list : []).map(record => record.status === 'running'
+      ? { ...record, status: 'cancelled' as const, error: '页面刷新，本次研读已中断，可重试。' }
+      : record),
+  ]));
+  return { ...saved, records };
+}
 
 export type AgentRecord = { id: string; primaryDocumentId: string; scopeIds: string[]; goal: string; status: RunStatus;
   events: AgentEvent[]; report?: StudyReport; error?: string; input?: AgentRunRequest; model?: string };
 type Active = { id: string; sourceId: string; scopeIds: string[]; controller: AbortController };
 export function useAgentRun(documents: StudyDocument[], selected: StudyDocument | undefined, disabled: boolean) {
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [session] = useState(loadAgentSession);
+  const [drafts, setDrafts] = useState<Record<string, string>>(session.drafts ?? {});
   const prepared = useRef(new Map<string, string>());
-  const [scopes, setScopes] = useState<Record<string, string[]>>({});
-  const [records, setRecords] = useState<Record<string, AgentRecord[]>>({});
+  const [scopes, setScopes] = useState<Record<string, string[]>>(session.scopes ?? {});
+  const [records, setRecords] = useState<Record<string, AgentRecord[]>>(session.records ?? {});
   const [busy, setBusy] = useState<string | null>(null);
   const activeRef = useRef<Active | null>(null);
   const id = selected?.id ?? '';
-  const [ranges, setRanges] = useState<Record<string, Record<string, PageRange>>>({});
+  const [ranges, setRanges] = useState<Record<string, Record<string, PageRange>>>(session.ranges ?? {});
+
+  useEffect(() => {
+    writeSession(SESSION_KEY, { drafts, scopes, ranges, records } satisfies AgentSession);
+  }, [drafts, scopes, ranges, records]);
   const scope = useMemo(() => documents.filter(d => d.id === id || (scopes[id] ?? []).includes(d.id))
     .map(d => scopePdf(d, ranges[id]?.[d.id])), [documents, id, scopes, ranges]);
   const sourceError = useMemo(() => id ? agentScopeError(scope) : '', [id, scope]);

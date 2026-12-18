@@ -17,6 +17,7 @@ import { useWorkspace } from './hooks/useWorkspace';
 import { useAgentRun } from './hooks/useAgentRun';
 import { AgentAssistantPanel } from './components/AgentAssistantPanel';
 import { SelectionNoteAction } from './components/SelectionNoteAction';
+import { readSession, writeSession } from './services/sessionState';
 import { downloadMarkdownNote, type NoteExportResult } from './utils/noteExport';
 
 import type { SolvedQuestion } from '../shared/quiz';
@@ -88,7 +89,12 @@ function App() {
   const { now, dueCards } = useReviewClock(cards);
   const [editor, setEditor] = useState<{ question?: SolvedQuestion }>();
   const cardDisabled = Boolean(loadError) || isReadingFile || isSaving;
-  const [view, setView] = useState<'home' | 'workspace' | 'plan' | 'cards'>('home');
+  const [view, setView] = useState<'home' | 'workspace' | 'plan' | 'cards'>(() => {
+    const saved = readSession<string>('study-view');
+    return saved === 'workspace' || saved === 'plan' || saved === 'cards' ? saved : 'home';
+  });
+  // 刷新后回到之前的页面；会话结束自动清除，不影响工作区存档。
+  useEffect(() => { writeSession('study-view', view); }, [view]);
   const [activePanel, setActivePanel] = useState<RightPanel>('ai');
   const [homeRequest, setHomeRequest] = useState('');
 

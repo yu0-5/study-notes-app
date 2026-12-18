@@ -6,8 +6,28 @@ import { updatePdfs } from '../services/pdfStorage';
 vi.mock('../services/pdfStorage', () => ({ updatePdfs: vi.fn() }));
 vi.mock('../services/pdfDocument', () => ({ extractPdf: async () => '第一页\f第二页' }));
 
-beforeEach(() => { localStorage.clear(); });
-afterEach(() => { cleanup(); localStorage.clear(); });
+beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); });
+
+it('刷新后恢复上次选中的资料，而不是回到列表第一份', () => {
+  localStorage.setItem('study-workspace-v1', JSON.stringify({
+    documents: [
+      { id: 'a', title: '资料 A', content: 'A', format: 'text' },
+      { id: 'b', title: '资料 B', content: 'B', format: 'text' },
+    ],
+    notes: {},
+  }));
+  const first = renderHook(useWorkspace);
+  expect(first.result.current.selectedId).toBe('a');
+  act(() => { first.result.current.selectDocument('b'); });
+  first.unmount();
+  const restored = renderHook(useWorkspace);
+  expect(restored.result.current.selectedId).toBe('b');
+  // 会话里保存的资料已被删除时回退到现有资料。
+  sessionStorage.setItem('study-selected-document', JSON.stringify('deleted'));
+  restored.unmount();
+  expect(renderHook(useWorkspace).result.current.selectedId).toBe('a');
+});
 
 it('保存失败保留内容与未保存状态，重试成功才更新已保存快照', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});

@@ -9,7 +9,7 @@ vi.mock('./utils/noteExport', async (importOriginal) => ({
 }));
 
 beforeEach(() => {
-  localStorage.clear();
+  localStorage.clear(); sessionStorage.clear();
   localStorage.setItem('study-workspace-v1', JSON.stringify({
     documents: [
       { id: 'a', projectId: 'project-default', title: '资料 A', content: 'A 原文', format: 'text' },
@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.mocked(downloadMarkdownNote).mockReset().mockReturnValue('当前笔记.md');
 });
 
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); });
 
 function openNotes() {
   render(<App />);

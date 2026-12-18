@@ -17,7 +17,7 @@ beforeEach(() => {
     signal.addEventListener('abort', abort, { once: true });
   }));
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('此测试禁止网络请求'); }));
-  localStorage.clear();
+  localStorage.clear(); sessionStorage.clear();
   localStorage.setItem('study-workspace-v1', JSON.stringify({
     documents: [
       { id: 'a', projectId: 'project-default', title: '资料 A', content: 'A 正文', format: 'text' },
@@ -31,7 +31,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-  localStorage.clear();
+  localStorage.clear(); sessionStorage.clear();
 });
 
 function openChat() {

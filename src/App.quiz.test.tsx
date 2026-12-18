@@ -31,7 +31,7 @@ beforeEach(() => {
     return Response.json({ id, contentHash: source.contentHash, documentId: source.id, questions: [question] });
   }));
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
 async function start() {
   render(<App />);

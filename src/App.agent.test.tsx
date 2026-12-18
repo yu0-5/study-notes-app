@@ -22,7 +22,7 @@ beforeEach(() => {
     return finishAgent(input, onEvent, report);
   });
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); window.getSelection()?.removeAllRanges(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); window.getSelection()?.removeAllRanges(); });
 it('多资料研读引用可核对，查看来源不改变笔记目标，选文只追加到主资料', async () => {
   const view = render(<App />); fireEvent.click(screen.getByRole('button', { name: '资料 A' }));
   fireEvent.click(screen.getByText('本次研读 · 1 份资料'));

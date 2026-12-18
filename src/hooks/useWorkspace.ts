@@ -11,6 +11,7 @@ import {
   saveWorkspace,
   workspaceChangedSince,
 } from '../services/workspaceStorage';
+import { readSession, writeSession } from '../services/sessionState';
 import { validateTextFile } from '../utils/textFile';
 
 export const WORKSPACE_CONFLICT_MESSAGE =
@@ -36,7 +37,12 @@ export function useWorkspace() {
     useState<StudyDocument[]>(loadResult.documents);
 
   const [selectedId, setSelectedId] =
-    useState(loadResult.documents[0]?.id ?? '');
+    useState(() => {
+      const saved = readSession<string>('study-selected-document');
+      return saved && loadResult.documents.some(d => d.id === saved)
+        ? saved
+        : loadResult.documents[0]?.id ?? '';
+    });
 
   const [notesById, setNotesById] =
     useState<Record<string, string>>(loadResult.notes);
@@ -78,6 +84,9 @@ export function useWorkspace() {
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
+
+  // 记住当前打开的资料，刷新后回到同一份，而不是总是回到列表第一份。
+  useEffect(() => { writeSession('study-selected-document', selectedId); }, [selectedId]);
 
   const mistakesDirty = mistakeSnapshot !== savedSnapshot.mistakeSnapshot;
   // 与已保存快照比较；冲突时 loadError 只负责阻止保存，不能把未保存标记一并吞掉。

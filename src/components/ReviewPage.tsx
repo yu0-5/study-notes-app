@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { dueAt, type Flashcard } from '../../shared/cards';
 import type { StudyDocument } from '../types/document';
 import { ratings, reviewChoices, reviewQueue } from '../utils/review';
+import { readSession, writeSession } from '../services/sessionState';
 import '../plan.css';
 import '../cards.css';
 
@@ -22,11 +23,15 @@ const display = (time: number) => new Date(time).toLocaleString('zh-CN', {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
 });
 
-function StudyCard({ card, label, disabled, onRate, onReveal, onSource }: {
-  card: Flashcard; label: string; disabled: boolean; onRate: (next: Flashcard) => void;
-  onReveal: () => void; onSource: Props['onSource'];
+function StudyCard({ card, label, disabled, revealed, onRate, onReveal, onSource }: {
+  card: Flashcard; label: string; disabled: boolean; revealed: boolean;
+  onRate: (next: Flashcard) => void; onReveal: () => void; onSource: Props['onSource'];
 }) {
-  const [preview, setPreview] = useState<Flashcard[]>();
+  // 回看原文后返回，已翻面的卡保持展开，不要求重新回忆。
+  const [preview, setPreview] = useState<Flashcard[] | undefined>(() => {
+    if (!revealed) return undefined;
+    try { return reviewChoices(card, new Date()); } catch { return undefined; }
+  });
   const flip = useRef<HTMLButtonElement>(null);
   useEffect(() => { flip.current?.focus({ preventScroll: true }); }, []);
   function reveal() {
@@ -75,15 +80,18 @@ function StudyCard({ card, label, disabled, onRate, onReveal, onSource }: {
 }
 
 export default function ReviewPage({ cards, now, documents, disabled, warning, hasChanges, onSave, onSource, onCreate, onHome }: Props) {
-  const [filter, setFilter] = useState('');
-  const [library, setLibrary] = useState(false);
+  // 筛选、面板与当前翻面状态属于会话级界面状态，回看原文或刷新后恢复。
+  const [session] = useState(() => readSession<{ filter?: string; library?: boolean; pinned?: string }>('study-review-session') ?? {});
+  const [filter, setFilter] = useState(session.filter ?? '');
+  const [library, setLibrary] = useState(session.library ?? false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [count, setCount] = useState(0);
   const scoped = cards.filter(card => !filter || card.documentId === filter);
   const due = reviewQueue(scoped, now);
   // 翻面后即使有别的卡到期，也要先完成当前评分。
-  const [pinned, setPinned] = useState('');
+  const [pinned, setPinned] = useState(session.pinned ?? '');
+  useEffect(() => { writeSession('study-review-session', { filter, library, pinned }); }, [filter, library, pinned]);
   const current = due.find(c => c.id === pinned) ?? due[0];
   const next = Math.min(...scoped.map(dueAt));
   const title = (card: Flashcard) => documents.find(doc => doc.id === card.documentId)?.title +
@@ -132,6 +140,7 @@ export default function ReviewPage({ cards, now, documents, disabled, warning, h
           <button type="button" disabled={disabled} onClick={() => save(card, true)}>删除闪卡</button>
         </details>)}
       </section> : current ? <StudyCard key={current.id} card={current} label={title(current)} disabled={disabled}
+        revealed={pinned === current.id}
         onReveal={() => setPinned(current.id)} onRate={card => void save(card)} onSource={onSource} /> :
         <section className="plan-card review-empty">
           <h2>{scoped.length ? '本轮复习完成' : '把一个知识点做成一张卡'}</h2>

@@ -12,7 +12,7 @@ const request = '请从零解释文件里的知识，结合生活例子并给出
 
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto);
-  localStorage.clear();
+  localStorage.clear(); sessionStorage.clear();
   localStorage.setItem('study-workspace-v1', JSON.stringify({
     documents: [
       { id: 'a', projectId: 'project-default', title: '资料 A', content: source, format: 'markdown' },
@@ -21,7 +21,7 @@ beforeEach(() => {
   }));
   vi.mocked(streamAgent).mockReset().mockImplementation(async (input, _signal, onEvent) => finishAgent(input, onEvent));
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
 function openAndWrite() {
   render(<App />);

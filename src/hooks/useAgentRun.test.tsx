@@ -15,7 +15,7 @@ beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto); pending = [];
   vi.mocked(streamAgent).mockReset().mockImplementation((input, signal, onEvent) => new Promise((resolve, reject) => pending.push({ input, signal, onEvent, resolve, reject })));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); });
 function setup() { return renderHook(({ current, docs }) => useAgentRun(docs, current, false), { initialProps: { current: a, docs: [a, b] } }); }
 async function send(hook: ReturnType<typeof setup>, goal = '解释') {
   const length = pending.length;
@@ -55,4 +55,28 @@ it('准备快照时同步重入被挡住，卸载取消；超长范围不发请�
   const long = renderHook(() => useAgentRun([{ ...a, content: '字'.repeat(50001) }], { ...a, content: '字'.repeat(50001) }, false));
   act(() => { void long.result.current.send('解释'); }); expect(pending).toHaveLength(1);
   expect(long.result.current.sourceError).toContain('50000');
+});
+
+it('刷新后恢复研读报告与草稿，运行中的任务标记为已中断', async () => {
+  const first = setup();
+  await send(first, '进程和线程的区别');
+  await act(async () => { const report = finishAgent(pending[0].input, pending[0].onEvent); pending[0].resolve(report); });
+  act(() => { first.result.current.changeDraft('下一问草稿'); });
+  expect(first.result.current.records[0].status).toBe('completed');
+  first.unmount();
+
+  // 模拟刷新：会话状态写入 sessionStorage，新 Hook 实例恢复报告与草稿。
+  const restored = setup();
+  expect(restored.result.current.records[0].goal).toBe('进程和线程的区别');
+  expect(restored.result.current.records[0].status).toBe('completed');
+  expect(restored.result.current.records[0].report?.title).toBe(fixtureReport.title);
+  expect(restored.result.current.draft).toBe('下一问草稿');
+  expect(restored.result.current.isReplying).toBe(false);
+
+  // 中断的任务不会被复活为运行中。
+  await send(restored, '新的追问');
+  restored.unmount();
+  const afterRefresh = setup();
+  expect(afterRefresh.result.current.records.at(-1)?.status).toBe('cancelled');
+  expect(afterRefresh.result.current.records.at(-1)?.error).toContain('中断');
 });

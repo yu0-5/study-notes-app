@@ -3,11 +3,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
 
 beforeEach(() => {
-  localStorage.clear();
+  localStorage.clear(); sessionStorage.clear();
   localStorage.setItem('study-workspace-v1', JSON.stringify({ documents: [], notes: {} }));
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('禁止模型请求'); }));
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
 it('首页通过加号导入后进入三栏，保留诉求；收起和重新展开不丢资料或输入', async () => {
   const view = render(<App />);

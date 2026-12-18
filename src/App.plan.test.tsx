@@ -10,7 +10,7 @@ beforeEach(() => {
   localStorage.setItem(key, JSON.stringify(workspace));
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('排期不应请求模型'); }));
 });
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
 async function preview() {
   fireEvent.click(button('计划'));
@@ -36,7 +36,9 @@ it('计划预览不落库，确认后可在研读中标记完成并从首页恢�
   expect(fetch).not.toHaveBeenCalled();
   view.unmount();
   render(<App />);
-  fireEvent.click(button(/学习计划.*掌握 TCP/));
+  // 刷新后恢复上次的工作台视图与草稿，不再强制回到首页。
+  expect(screen.getByRole('textbox', { name: '学习诉求' })).toHaveProperty('value', '自己写的问题');
+  fireEvent.click(button('计划'));
   fireEvent.click(await screen.findByRole('checkbox', { name: /梳理重点/ }));
   await waitFor(() => expect(loadWorkspace().plan?.units[0].completedOn).toBeUndefined());
   expect(loadWorkspace().notes.a).toBe('已有笔记');

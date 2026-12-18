@@ -10,7 +10,7 @@ beforeEach(() => {
   ], notes: { a: '原有笔记' } }));
 });
 afterEach(() => {
-  cleanup(); window.getSelection()?.removeAllRanges(); localStorage.clear();
+  cleanup(); window.getSelection()?.removeAllRanges(); localStorage.clear(); sessionStorage.clear();
   if (oldRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', oldRect);
   else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
 });
