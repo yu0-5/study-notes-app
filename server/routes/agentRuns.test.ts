@@ -141,3 +141,37 @@ it('HTTP/SSE 引用编号无效时反馈可选编号，修正后交付精确引�
     expect(events.at(-1)?.data.type).toBe('run_completed');
   });
 });
+
+it('引用失败只保留逐字校验通过的章节。继续时拒绝失效片段，重读本次快照再生成报告', async () => {
+  const id = createCorpus(input.documents).chunks[0].chunkId;
+  let round = 0;
+  let resume = false;
+  await withServer(async messages => {
+    const section = { id: 'ok', title: '共享状态', markdown: text, basis: 'source', citations: [{ ref: 'R1.1' }] };
+    const bad = { ...section, id: 'bad', markdown: '不能保留', citations: [{ ref: 'R9.1' }] };
+    const report = { title: '回答', sections: resume ? [section] : [section, bad], limitations: [] };
+    if (resume) expect(JSON.parse(messages[2].content!).restored[0][0].quotes).toEqual({ 'R1.1': text });
+    round++;
+    return { model: 'fixture', content: '', outputTokens: 10, toolCalls: [{ id: String(round), type: 'function',
+      function: { name: round === 1 ? 'read_passage' : 'submit_report', arguments: JSON.stringify(round === 1 ? { chunkId: id } : report) } }] };
+  }, async (url, locked) => {
+    const events: AgentEvent[] = [];
+    await expect(streamAgent(input, new AbortController().signal, e => events.push(e))).rejects.toThrow('引用');
+    const end = events.at(-1)!.data;
+    expect(end.type).toBe('run_budget_exhausted');
+    if (end.type !== 'run_budget_exhausted') return;
+    expect(end.payload.partial?.sections.map(s => s.id)).toEqual(['ok']);
+    expect(events.some(e => e.data.type === 'report_ready')).toBe(false);
+    expect((await post(url, { ...input, resumeChunks: ['absent'] })).status).toBe(400);
+    expect(locked()).toBe(false);
+    resume = true;
+    const resumed: AgentEvent[] = [];
+    const result = await streamAgent({ ...input, resumeChunks: end.payload.passages?.map(e => e.chunkId) },
+      new AbortController().signal, e => resumed.push(e));
+    expect(result.sections[0].citations[0].quote).toBe(text);
+    expect(resumed[0].runId).not.toBe(events[0].runId);
+    expect(resumed.find(e => e.data.type === 'run_metrics')?.data.payload).toMatchObject({ restored: 1 });
+    expect(resumed.at(-1)?.data.payload).toMatchObject({ calls: 2, rounds: 1 });
+    expect(locked()).toBe(false);
+  });
+});

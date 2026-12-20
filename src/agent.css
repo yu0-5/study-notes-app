@@ -43,3 +43,12 @@
   .right-workspace .request-entry--compact textarea { max-height: 88px; }
   .agent-citation-view { padding: 10px; }
 }
+
+.study-progress, .study-passages { font-size: 14px; color: #554579; overflow-wrap: anywhere; }
+.study-progress summary, .study-passages summary { padding: 4px 0; cursor: pointer; }
+.study-progress ol { padding-left: 20px; }
+.study-progress li span { margin-left: 8px; font-size: 12px; }
+.study-progress p, .study-passages p { margin: 6px 0; }
+.study-metrics { color: #665f73; font-size: 12px; font-variant-numeric: tabular-nums; }
+.study-passages { padding: 12px; border-left: 3px solid #9474ce; background: #faf8ff; margin-bottom: 8px; }
+.study-passages pre { white-space: pre-wrap; color: #40384f; font: inherit; }

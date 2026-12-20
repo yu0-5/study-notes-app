@@ -75,3 +75,19 @@ export function executeTool(corpus: Corpus, name: string, raw: string): { result
   })) };
   return { result: { accepted: true }, report };
 }
+
+// Salvage whole source sections only. A single bad quote invalidates its entire section.
+export function verifiedSections(corpus: Corpus, raw: string): StudyReport | undefined {
+  const parsed = submittedReport.safeParse(JSON.parse(raw));
+  if (!parsed.success) return;
+  const sections = parsed.data.sections.flatMap(section => {
+    if (section.basis !== 'source') return [];
+    try {
+      return executeTool(corpus, 'submit_report', JSON.stringify({ ...parsed.data, sections: [section] })).report!.sections;
+    } catch (error) {
+      if (error instanceof ToolError && error.code === 'INVALID_CITATION') return [];
+      throw error;
+    }
+  });
+  if (sections.length) return { title: '部分讲解 · 引文已核对', sections, limitations: [] };
+}

@@ -45,3 +45,20 @@ it('引用不能指向未授权的原文，即使事件结构合法', async () =
     start: 0, end: 2, lineStart: 1, lineEnd: 1, text: '伪造' } });
   mock(events); await expect(streamAgent(input, new AbortController().signal, () => {})).rejects.toThrow('引用');
 });
+
+it('修正超时允许保留上一轮已核对章节，同时拒绝被篡改的恢复片段', async () => {
+  const events = frames();
+  const evidence = { evidenceId: 'e', documentId: 'a', title: '资料', contentHash: 'a'.repeat(64), chunkId: 'c',
+    start: 0, end: 2, lineStart: 1, lineEnd: 1, text: '内容' };
+  events[1].data = { type: 'model_started', payload: { stepId: 'repair', round: 3, label: '修正引用' } };
+  events[2].data = { type: 'run_budget_exhausted', payload: { code: 'RUN_TIMEOUT', message: '修正超时', passages: [evidence],
+    partial: { title: '已完成部分', limitations: [], sections: [{ id: 's', title: '定义', markdown: '内容', basis: 'source',
+      citations: [{ evidenceId: 'e', quote: '内容', evidence: { ...evidence } }] }] } } };
+  mock(events);
+  const received: AgentEvent[] = [];
+  await expect(streamAgent(input, new AbortController().signal, e => received.push(e))).rejects.toThrow('修正超时');
+  expect(received.at(-1)?.data.type).toBe('run_budget_exhausted');
+  evidence.text = '错误';
+  mock(events);
+  await expect(streamAgent(input, new AbortController().signal, () => {})).rejects.toThrow('引用');
+});

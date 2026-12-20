@@ -99,7 +99,7 @@ it('持续检索时预留最后两轮，只允许提交报告，错误引用可�
       tool = call(`c${round}`, 'submit_report', result);
     }
     return { model: 'fixture', content: '', toolCalls: [tool], outputTokens: 20 };
-  });
+  }, AGENT_LIMITS);
   expect(events.some(e => e.type === 'tool_failed' && e.payload.message.includes('不一致'))).toBe(true);
   expect(events.at(-1)).toMatchObject({ type: 'run_completed', payload: { rounds: 6, calls: 6 } });
 });

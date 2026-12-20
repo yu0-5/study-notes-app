@@ -1,3 +1,4 @@
+import { StudyProgress, SavedPassages } from './StudyProgress';
 import { coverageWarning } from '../utils/agentInput';
 import { useId, useRef, useState } from 'react';
 import type { DocumentImporter, StudyDocument } from '../types/document';
@@ -77,8 +78,11 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
         {!agent.records.length && <AssistantWelcome />}
         {visible.map(record => <article className="agent-run" data-message-id={record.id} key={record.id}>
           <div className="chat-question"><strong>你</strong><p>{record.goal}</p></div>
+          <StudyProgress record={record} />
           <RunSteps record={record} />
-          {record.report && record.status === 'completed' && <div className="agent-report" data-answer-start>
+          <SavedPassages record={record} />
+          {record === agent.records.at(-1) && agent.canContinue && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { onRunStart(); void agent.continueLast(); }}>继续研读</button>}
+          {record.report && (record.status === 'completed' || record.status === 'budget_exhausted') && <div className="agent-report" data-answer-start>
             <h2>{record.report.title}</h2>
             {record.report.sections.map(section => <section key={section.id}>
               <div data-note-selectable data-note-target={record.primaryDocumentId}><h3>{section.title}{section.basis === 'supplement' && <span className="agent-badge">AI 补充</span>}</h3><MarkdownPreview content={section.markdown} /></div>
@@ -102,7 +106,7 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
               </section>}
             </section>)}
             {record.report.limitations.length > 0 && <details className="agent-limitations"><summary>资料边界</summary>{record.report.limitations.map((p, i) => <p key={i}>{p}</p>)}</details>}
-            <p className="agent-completed">研读完成{record.model === 'demo-offline' ? ' · 离线演示' : ''}</p>
+            {record.status === 'completed' && <p className="agent-completed">研读完成{record.model === 'demo-offline' ? ' · 离线演示' : ''}</p>}
           </div>}
           {record.error && <p role={record.status === 'cancelled' ? 'status' : 'alert'}>{record.error}</p>}
           {record === agent.records.at(-1) && agent.canRetry && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { onRunStart(); void agent.retryLastReply(); }}>重试这条回答</button>}

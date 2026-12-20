@@ -75,6 +75,7 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
         if (activeRef.current !== task || task.controller.signal.aborted) return;
         // 收到终结事件后仍等待传输完整结束，再正式提交报告。
         update(sourceId, recordId, r => ({ ...r, events: [...r.events, event],
+          report: event.data.type === 'run_budget_exhausted' ? event.data.payload.partial : r.report,
           model: event.data.type === 'run_completed' ? event.data.payload.model : r.model }));
       });
       task.controller.signal.throwIfAborted();
@@ -100,6 +101,10 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
     setScopes(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== documentId).map(([key, ids]) => [key, ids.filter(x => x !== documentId)])));
   }
   const current = records[id] ?? []; const last = current.at(-1);
+  const end = last?.events.at(-1)?.data;
+  const resumeChunks = end?.type === 'run_budget_exhausted' ? end.payload.passages?.map(p => p.chunkId) : undefined;
+  const canRetry = Boolean(last?.input && last.status !== 'completed' && last.scopeIds.every(scopeId => documents.some(d => d.id === scopeId)));
+  const canContinue = canRetry && last?.status === 'budget_exhausted' && Boolean(resumeChunks?.length);
   return { draft: drafts[id] ?? '', records: current, scope, sourceError, isReplying: busy !== null, replyingTo: busy,
     changeDraft: (text: string, target = selected?.id) => { if (target) setDrafts(prev => ({ ...prev, [target]: text })); },
     // 打开计划时只准备当前任务的范围和问题，用户仍需主动发送。
@@ -124,7 +129,9 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
     retryLastReply: () => last?.input && last.status !== 'completed' && documents.some(d => d.id === last.primaryDocumentId) &&
       last.scopeIds.every(scopeId => documents.some(d => d.id === scopeId))
       ? launch(last.goal, { original: last.input, displayGoal: last.displayGoal }) : Promise.resolve(),
-    canRetry: Boolean(last?.input && last.status !== 'completed' && last.scopeIds.every(scopeId => documents.some(d => d.id === scopeId))),
+    canRetry, canContinue,
+    continueLast: () => canContinue && last?.input
+      ? launch(last.goal, { original: { ...last.input, resumeChunks }, displayGoal: last.displayGoal }) : Promise.resolve(),
   };
 }
 export type LearningAgent = ReturnType<typeof useAgentRun>;

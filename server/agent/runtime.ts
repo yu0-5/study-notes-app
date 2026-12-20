@@ -1,9 +1,11 @@
+import { planExecution, preservedPassages } from './execution.js';
+import { createTrace } from './metrics.js';
 import { randomUUID } from 'node:crypto';
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
 import { AGENT_LIMITS, type AgentPayload, type AgentRunRequest, type StudyReport } from '../../shared/agent.js';
 import type { CompletionMessage, ModelToolCall } from '../services/deepSeekClient.js';
 import { createCorpus, ToolError, type Corpus } from './corpus.js';
-import { executeTool } from './tools.js';
+import { executeTool, verifiedSections } from './tools.js';
 import { callAgentModel, type AgentModel } from './modelAdapter.js';
 
 export type RunEmit = (data: AgentPayload) => Promise<void>;
@@ -22,6 +24,8 @@ const prompt = [
   '通用知识与自拟例子单独放在 basis=supplement 章节，界面会标为 AI 补充。资料中没有依据时写入 limitations，不编造原文结论。',
   '用户只是在问通用问题时可直接提交补充章节，但涉及资料具体内容、对比、引用时必须先读本次资料。',
   '检索是为了回答问题，不需要读完所有片段。获得足够依据后立即提交报告；资料范围大时先讲已核对的重点，并在 limitations 说明尚未覆盖的内容。',
+  '严格遵守只回答、仅限、排除等范围限定。定点问题只给一个简短原文章节，只引用目标事实所在的原句，不附加对照、其他类别、通用补充或无关的资料边界。',
+  '多资料对比应逐份核实。没有证据时在 limitations 说明缺什么，不能将类似对象的信息挪作答案。系统的抽读计划仅用于安排检索，所有结论都要与目标相关。',
   '读取时可用 neighborCount=1 一次获取相邻上下文。报告优先输出 2 至 4 个精炼章节，每节选择最相关的 1 至 3 个原文编号。',
 ].join('\n');
 function canonicalJson(value: unknown): unknown {
@@ -49,6 +53,9 @@ const RunState = Annotation.Root({
   outputTokens: Annotation<number | null>(),
   reportOnly: Annotation<boolean>(),
   modelName: Annotation<string>(),
+  leads: Annotation<string[]>(),
+  submitted: Annotation<boolean>(),
+  feedback: Annotation<string>(),
   pendingCalls: Annotation<ModelToolCall[]>(),
   callIds: Annotation<string[]>(),
   repeatedCalls: Annotation<Record<string, number>>(),
@@ -61,12 +68,42 @@ function exhausted(message: string): RunUpdate {
   return { outcome: { kind: 'budget', message } };
 }
 
-function buildStudyGraph(corpus: Corpus, signal: AbortSignal, emit: RunEmit, model: AgentModel, limits: RunLimits) {
-  // 为报告及一次校验修正预留轮次、工具次数、输出和时间；不能等预算耗尽才提醒模型。
-  const finalRounds = Math.min(2, limits.rounds);
+function buildStudyGraph(corpus: Corpus, signal: AbortSignal, emit: RunEmit, model: AgentModel, limits: RunLimits,
+  input: AgentRunRequest, execution: ReturnType<typeof planExecution>, trace: ReturnType<typeof createTrace>) {
+  // 同时预留提交报告需要的轮次、工具次数、输出和时间。
+  let failedReports = 0;
+  const finalRounds = execution.plan.reserve;
   const finalTokens = Math.min(3000, Math.floor(limits.outputTokens / finalRounds));
   const finalCalls = Math.min(finalRounds, limits.calls);
   const collectionDeadline = Date.now() + Math.max(0, limits.totalMs - finalRounds * limits.modelMs);
+
+  async function planRun(state: StudyRunState): Promise<RunUpdate> {
+    await emit({ type: 'study_plan', payload: execution.plan });
+    const messages = [...state.messages];
+    const restored = [];
+    for (const chunkId of new Set(input.resumeChunks)) {
+      signal.throwIfAborted();
+      if (restored.length >= limits.calls - finalCalls) break;
+      const step = { stepId: randomUUID(), label: '重新核对上次原文', round: 1 };
+      await emit({ type: 'tool_started', payload: step });
+      const result = executeTool(corpus, 'read_passage', JSON.stringify({ chunkId })).result;
+      trace.restore();
+      restored.push(result);
+      await emit({ type: 'tool_finished', payload: step });
+    }
+    messages.push({ role: 'user', content: JSON.stringify({ tasks: execution.plan.tasks, remaining: execution.pending(),
+      ...(restored.length ? { restored, instruction: '已重新读取上次的片段。优先利用这些 quotes，缺少依据再补读，按原目标完成讲解。' } : {}) }) });
+    return { messages, calls: restored.length };
+  }
+
+  async function reflect(state: StudyRunState): Promise<RunUpdate> {
+    const progress = execution.reflect(state.round, state.leads, state.submitted, state.outcome?.kind === 'report',
+      state.reportOnly || state.round >= limits.rounds - finalRounds || state.calls >= limits.calls - finalCalls ||
+      state.reservedTokens >= limits.outputTokens - finalRounds * finalTokens || Date.now() >= collectionDeadline);
+    await emit({ type: 'study_progress', payload: progress });
+    return { feedback: JSON.stringify({ action: progress.message, unread: execution.pending() }),
+      reportOnly: state.reportOnly || progress.decision === 'finish', leads: [], submitted: false };
+  }
 
   async function callModel(state: StudyRunState): Promise<RunUpdate> {
     signal.throwIfAborted();
@@ -77,9 +114,9 @@ function buildStudyGraph(corpus: Corpus, signal: AbortSignal, emit: RunEmit, mod
     }
     const reportOnly = state.reportOnly || round > limits.rounds - finalRounds || state.calls >= limits.calls - finalCalls
       || state.reservedTokens >= limits.outputTokens - finalRounds * finalTokens || Date.now() >= collectionDeadline;
-    const messages: CompletionMessage[] = [...state.messages, { role: 'user', content: reportOnly
+    const messages: CompletionMessage[] = [...state.messages, { role: 'user', content: state.feedback + '\n' + (reportOnly
       ? '现在进入报告收尾阶段，只能单独调用 submit_report。依据已读取证据回答，未覆盖内容写入 limitations；不要再搜索或读取。若上一轮报告校验失败，按工具错误修正，不要重复原错误。'
-      : `本轮为第 ${round}/${limits.rounds} 轮，剩余检索轮次 ${limits.rounds - finalRounds - round + 1}。已有足够证据就立即 submit_report，不要追求穷尽全文。` }];
+      : `本轮为第 ${round}/${limits.rounds} 轮，剩余检索轮次 ${limits.rounds - finalRounds - round + 1}。已有足够证据就立即 submit_report，不要追求穷尽全文。`) }];
     if (Buffer.byteLength(JSON.stringify(messages), 'utf8') > limits.contextBytes) return exhausted('本次上下文预算已用尽，请缩小目标后重新研读');
     const step = { stepId: randomUUID(), label: reportOnly ? '整理讲解并核对原文引用' : '分析学习目标与资料证据', round };
     await emit({ type: 'model_started', payload: step });
@@ -92,7 +129,8 @@ function buildStudyGraph(corpus: Corpus, signal: AbortSignal, emit: RunEmit, mod
     try { reply = await abortable(model(messages, modelSignal, maxTokens, { reportOnly }), modelSignal); }
     catch (error) {
       signal.throwIfAborted();
-      if (reportOnly || !roundTimeout.aborted) throw error;
+      if (!roundTimeout.aborted) throw error;
+      if (reportOnly) return exhausted('整理讲解超时，尚未生成完整回答');
       // 检索超时只丢弃未完成的模型回复，不执行半截工具；利用预留时间完成已有依据的讲解。
       await emit({ type: 'model_finished', payload: step });
       return { messages, round, reportOnly: true, reservedTokens: state.reservedTokens + maxTokens, outputTokens: null };
@@ -128,7 +166,9 @@ function buildStudyGraph(corpus: Corpus, signal: AbortSignal, emit: RunEmit, mod
     let count = state.calls;
     let ready: StudyReport | undefined;
     let citationFailure = false;
-    const exceedsCollectionCalls = !calls.some(c => c.function.name === 'submit_report')
+    const leads: string[] = [];
+    const submitted = calls.some(c => c.function.name === 'submit_report');
+    const exceedsCollectionCalls = (!submitted || calls.length !== 1)
       && count + calls.length > limits.calls - finalCalls;
     const reportOnly = state.reportOnly || exceedsCollectionCalls;
     for (const call of calls) {
@@ -145,16 +185,26 @@ function buildStudyGraph(corpus: Corpus, signal: AbortSignal, emit: RunEmit, mod
         const key = `${name}:${canonical}`;
         const times = (repeatedCalls[key] ?? 0) + 1;
         repeatedCalls[key] = times;
-        if (times > 2) throw new ToolError('REPEATED_CALL', '相同请求已重复执行，请改变查询或完成任务');
+        if (times > 1 && name !== 'submit_report') throw new ToolError('REPEATED_CALL', '相同请求已重复执行，请改变查询或完成任务');
         if (name === 'submit_report' && calls.length !== 1) throw new ToolError('INVALID_ARGUMENTS', '请在独立一轮单独提交报告，先完成所有资料读取');
-        const execution = executeTool(corpus, name, call.function.arguments);
+        const toolResult = executeTool(corpus, name, call.function.arguments);
+        if (toolResult.report) execution.checkScope(toolResult.report.limitations.length > 0);
+        if (name === 'search_documents' && Array.isArray(toolResult.result)) {
+          for (const hit of toolResult.result) leads.push(hit.chunkId);
+        } else if (name === 'get_document_outline' || name === 'list_documents') leads.push(key);
+        trace.tool(name);
         signal.throwIfAborted();
-        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(execution.result) });
-        ready = execution.report;
+        messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(toolResult.result) });
+        ready = toolResult.report;
       } catch (error) {
         signal.throwIfAborted();
+        trace.tool(Object.hasOwn(toolLabels, name) ? name : 'unknown', error instanceof ToolError ? error.code : 'TOOL_FAILED');
         const message = error instanceof Error ? error.message.slice(0, 800) : '工具执行失败';
         citationFailure = error instanceof ToolError && error.code === 'INVALID_CITATION';
+        if (citationFailure && name === 'submit_report') {
+          const partial = verifiedSections(corpus, call.function.arguments);
+          if (partial) execution.save(partial);
+        }
         const repair = name === 'submit_report' && corpus.citations.available().length ? {
           availableRefs: corpus.citations.available(),
           instruction: '对照已读 quotes 逐项复核所有引用，每个 citations 元素仅填 ref。若无相符证据，移除相关结论并在 limitations 中说明。',
@@ -166,9 +216,10 @@ function buildStudyGraph(corpus: Corpus, signal: AbortSignal, emit: RunEmit, mod
       }
       await emit({ type: 'tool_finished', payload: progress });
     }
-    return { messages, calls: count, reportOnly, repeatedCalls, pendingCalls: [],
+    failedReports = submitted && !ready ? failedReports + 1 : 0;
+    return { messages, calls: count, reportOnly, leads, submitted, repeatedCalls, pendingCalls: [],
       outcome: ready ? { kind: 'report', report: ready }
-        : citationFailure && state.round >= limits.rounds
+        : citationFailure && (state.round >= limits.rounds || failedReports >= 3)
           ? { kind: 'budget', message: '讲解引用未能与已读原文对应。请重试，或缩小资料范围后重新发送。' }
           : null };
   }
@@ -189,32 +240,66 @@ function buildStudyGraph(corpus: Corpus, signal: AbortSignal, emit: RunEmit, mod
   }
 
   return new StateGraph(RunState)
+    .addNode('plan_run', planRun)
+    .addNode('reflect', reflect)
     .addNode('call_model', callModel)
     .addNode('execute_tools', executeTools)
     .addNode('finish_run', finishRun)
-    .addEdge(START, 'call_model')
+    .addEdge(START, 'plan_run')
+    .addEdge('plan_run', 'call_model')
     .addConditionalEdges('call_model', state => {
       if (state.outcome) return 'finish_run';
-      return state.pendingCalls.length ? 'execute_tools' : 'call_model';
-    }, ['finish_run', 'execute_tools', 'call_model'])
-    .addConditionalEdges('execute_tools', state => state.outcome ? 'finish_run' : 'call_model', ['finish_run', 'call_model'])
+      return state.pendingCalls.length ? 'execute_tools' : 'reflect';
+    }, ['finish_run', 'execute_tools', 'reflect'])
+    .addEdge('execute_tools', 'reflect')
+    .addConditionalEdges('reflect', state => state.outcome ? 'finish_run' : 'call_model', ['finish_run', 'call_model'])
     .addEdge('finish_run', END)
     .compile();
 }
 
 export async function runAgent(input: AgentRunRequest, corpus: Corpus, signal: AbortSignal, emit: RunEmit,
-  model: AgentModel = callAgentModel, limits: RunLimits = AGENT_LIMITS): Promise<void> {
+  model: AgentModel = callAgentModel, override?: RunLimits, trace = createTrace(randomUUID())): Promise<void> {
   signal.throwIfAborted();
+  const execution = planExecution(input, corpus);
+  const { plan } = execution;
+  const limits = override ?? { ...AGENT_LIMITS, ...plan };
+  Object.assign(plan, { rounds: limits.rounds, calls: limits.calls, outputTokens: limits.outputTokens,
+    totalMs: limits.totalMs, reserve: Math.min(plan.reserve, limits.rounds) });
+  const timeout = AbortSignal.timeout(limits.totalMs);
+  const combined = AbortSignal.any([signal, timeout]);
   const messages: CompletionMessage[] = [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify({
     goal: input.goal, documents: corpus.list(), previousDiscussion: input.history,
-    note: `历史仅作上下文，引用仍须读取本次原文。最多 ${limits.rounds} 轮、${limits.calls} 次工具调用，最后两轮预留提交与修正报告。`,
+    note: plan.label + '。历史仅作上下文，引用仍须读取本次原文。最多 ' + limits.rounds + ' 轮、' + limits.calls +
+      ' 次工具调用，最后 ' + plan.reserve + ' 轮预留提交与修正报告。',
   }) }];
-  const graph = buildStudyGraph(corpus, signal, emit, model, limits);
-  // 图步数包含工具和收尾节点，模型轮次由图状态计数。
-  const recursionLimit = limits.rounds * 2 + 4;
-  await graph.invoke({
-    messages, round: 0, calls: 0, reservedTokens: 0, outputTokens: 0, reportOnly: false,
-    modelName: '', pendingCalls: [], callIds: [], repeatedCalls: {}, outcome: null,
-  }, { signal, recursionLimit });
+  let terminal = false;
+  const send: RunEmit = async event => {
+    if (terminal) return;
+    signal.throwIfAborted();
+    if (event.type === 'run_budget_exhausted' || event.type === 'run_completed') {
+      terminal = true;
+      await emit({ type: 'run_metrics', payload: trace.snapshot() });
+      if (event.type === 'run_budget_exhausted') {
+        event.payload.partial = execution.saved();
+        event.payload.passages = preservedPassages(corpus, event.payload.partial);
+      }
+    }
+    await emit(event);
+  };
+  const graph = buildStudyGraph(corpus, combined, send, trace.track(model), limits, input, execution, trace);
+  try {
+    await graph.invoke({
+      messages, round: 0, calls: 0, reservedTokens: 0, outputTokens: 0, reportOnly: false,
+      modelName: '', leads: [], submitted: false, feedback: '', pendingCalls: [], callIds: [], repeatedCalls: {}, outcome: null,
+    }, { signal: combined, recursionLimit: limits.rounds * 3 + 6 });
+  } catch (error) {
+    signal.throwIfAborted();
+    if (terminal) throw error;
+    if (!timeout.aborted) {
+      await emit({ type: 'run_metrics', payload: trace.snapshot() });
+      throw error;
+    }
+    await send({ type: 'run_budget_exhausted', payload: { code: 'RUN_TIMEOUT', message: '达到本次研读时间上限' } });
+  }
 }
 export { createCorpus };

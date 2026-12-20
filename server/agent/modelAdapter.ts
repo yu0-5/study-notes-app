@@ -3,7 +3,7 @@ import { createSseParser } from '../../shared/sse.js';
 import { requestDeepSeekCompletion, type CompletionMessage, type ModelToolCall } from '../services/deepSeekClient.js';
 import { agentTools } from './tools.js';
 
-export type ModelReply = { model: string; content: string; toolCalls: ModelToolCall[]; outputTokens: number | null };
+export type ModelReply = { model: string; content: string; toolCalls: ModelToolCall[]; outputTokens: number | null; inputTokens?: number | null };
 export type AgentModel = (messages: CompletionMessage[], signal: AbortSignal, maxTokens: number,
   options?: { reportOnly: boolean }) => Promise<ModelReply>;
 const deltaSchema = z.object({ model: z.string().min(1), choices: z.array(z.object({ index: z.literal(0),
@@ -11,11 +11,11 @@ const deltaSchema = z.object({ model: z.string().min(1), choices: z.array(z.obje
     id: z.string().optional(), type: z.literal('function').optional(),
     function: z.object({ name: z.string().optional(), arguments: z.string().optional() }).optional(),
   })).optional() }), finish_reason: z.string().nullable(),
-})).max(1), usage: z.object({ completion_tokens: z.number().int().nonnegative() }).nullish() });
+})).max(1), usage: z.object({ prompt_tokens: z.number().int().nonnegative().optional(), completion_tokens: z.number().int().nonnegative() }).nullish() });
 
 // 工具参数可以跨任意分片，只有正常结束并校验完整后才交给执行器。
 export function createAgentModelParser() {
-  let model = ''; let content = ''; let ended = false; let reason: string | null = null; let outputTokens: number | null = null;
+  let model = ''; let content = ''; let ended = false; let reason: string | null = null; let inputTokens: number | null = null; let outputTokens: number | null = null;
   const calls = new Map<number, { id: string; name: string; arguments: string }>();
   const parser = createSseParser(message => {
     if (ended) throw new Error('模型完成后仍返回额外消息');
@@ -23,7 +23,7 @@ export function createAgentModelParser() {
     const data = deltaSchema.parse(JSON.parse(message.data));
     if (model && model !== data.model) throw new Error('模型信息不一致');
     model = data.model;
-    if (data.usage) outputTokens = data.usage.completion_tokens;
+    if (data.usage) { outputTokens = data.usage.completion_tokens; inputTokens = data.usage.prompt_tokens ?? null; }
     if (!data.choices.length) return;
     if (reason !== null) throw new Error('模型结束后仍返回内容');
     const choice = data.choices[0];
@@ -49,7 +49,7 @@ export function createAgentModelParser() {
       return { id: c.id, type: 'function', function: { name: c.name, arguments: c.arguments } };
     });
     if (new Set(toolCalls.map(c => c.id)).size !== toolCalls.length || (reason === 'tool_calls') !== Boolean(toolCalls.length)) throw new Error('工具调用结束状态异常');
-    return { model, content, toolCalls, outputTokens };
+    return { model, content, toolCalls, outputTokens, inputTokens };
   } };
 }
 

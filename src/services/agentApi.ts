@@ -1,9 +1,16 @@
+import { studyPlan } from '../../shared/studyPlan.js';
 import { pageAt } from '../../shared/pdf.js';
-import { agentEventSchema, type AgentEvent, type AgentRunRequest, type StudyReport } from '../../shared/agent.js';
+import { agentEventSchema, type Evidence, type AgentEvent, type AgentRunRequest, type StudyReport } from '../../shared/agent.js';
 import { createSseParser } from '../../shared/sse.js';
 
 export async function streamAgent(input: AgentRunRequest, signal: AbortSignal, onEvent: (event: AgentEvent) => void): Promise<StudyReport> {
-  const combined = AbortSignal.any([signal, AbortSignal.timeout(190000)]);
+  function verify(e: Evidence) {
+    const doc = input.documents.find(d => d.id === e.documentId);
+    const expectedPage = doc?.format === 'pdf' ? pageAt(doc.normalizedContent, doc.firstPage!, e.start, e.end) : undefined;
+    if (!doc || e.page !== expectedPage || doc.contentHash !== e.contentHash ||
+      doc.normalizedContent.slice(e.start, e.end) !== e.text) throw new Error('引用与本次原文不一致');
+  }
+  const combined = AbortSignal.any([signal, AbortSignal.timeout(studyPlan(input).totalMs + 10000)]);
   const response = await fetch('/api/agent/runs/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: combined });
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
@@ -35,20 +42,22 @@ export async function streamAgent(input: AgentRunRequest, signal: AbortSignal, o
       if (steps.get(step.stepId) !== (data.type === 'model_finished' ? 'model' : 'tool')) throw new Error('缺少匹配的步骤开始事件');
       steps.delete(step.stepId);
     }
-    if (data.type === 'report_ready') {
-      if (report || steps.size) throw new Error('讲解提交顺序异常');
-      for (const section of data.payload.sections) {
+    if (data.type === 'run_budget_exhausted') data.payload.passages?.forEach(verify);
+    if (data.type === 'run_metrics' && data.payload.traceId !== runId) throw new Error('调用记录归属异常');
+    const candidate = data.type === 'report_ready' ? data.payload
+      : data.type === 'run_budget_exhausted' ? data.payload.partial : undefined;
+    if (candidate) {
+      // A deadline can interrupt an active repair. Only a complete report needs all steps closed.
+      if (report || (data.type === 'report_ready' && steps.size)) throw new Error('讲解提交顺序异常');
+      for (const section of candidate.sections) {
+        if (data.type === 'run_budget_exhausted' && section.basis !== 'source') throw new Error('部分讲解缺少原文依据');
         if (section.basis === 'source' && !section.citations.length) throw new Error('讲解缺少原文引用');
         for (const c of section.citations) {
-          const doc = input.documents.find(d => d.id === c.evidence.documentId);
-          const expectedPage = doc?.format === 'pdf'
-            ? pageAt(doc.normalizedContent, doc.firstPage!, c.evidence.start, c.evidence.end)
-            : undefined;
-          if (!doc || c.evidence.page !== expectedPage || c.evidenceId !== c.evidence.evidenceId || doc.contentHash !== c.evidence.contentHash ||
-            doc.normalizedContent.slice(c.evidence.start, c.evidence.end) !== c.evidence.text || !c.evidence.text.includes(c.quote)) throw new Error('引用与本次原文不一致');
+          verify(c.evidence);
+          if (c.evidenceId !== c.evidence.evidenceId || !c.evidence.text.includes(c.quote)) throw new Error('引用与本次原文不一致');
         }
       }
-      report = data.payload;
+      if (data.type === 'report_ready') report = candidate;
     }
     if (data.type === 'run_completed') { if (!report || steps.size) throw new Error('任务完成时缺少完整讲解'); terminal = true; success = true; }
     if (['run_failed', 'run_cancelled', 'run_budget_exhausted'].includes(data.type)) {

@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { demoDocuments } from '../src/data/demoDocuments.js';
 
-const health = await fetch('http://127.0.0.1:3001/api/health').then(r => r.json());
-if (health.demo !== true) throw new Error('3001 端口不是 DEMO_MODE 服务，请先关闭旧后端再运行 npm run demo');
+const port = Number(process.env.STUDY_API_PORT ?? 3001);
+const base = 'http://127.0.0.1:' + port;
+const health = await fetch(base + '/api/health').then(r => r.json());
+if (health.demo !== true) throw new Error('请指定已开启 DEMO_MODE 的 STUDY_API_PORT');
 const demo = demoDocuments[0];
 const requestId = crypto.randomUUID();
-const response = await fetch('http://127.0.0.1:3001/api/agent/runs/stream', {
+const response = await fetch(base + '/api/agent/runs/stream', {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ requestId, taskType: 'study_materials', goal: '讲解会计的确认、计量和传递',
     primaryDocumentId: demo.id, documents: [{ id: demo.id, title: demo.title, format: demo.format,

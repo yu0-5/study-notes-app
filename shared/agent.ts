@@ -1,4 +1,5 @@
 import { PAGE_BREAK, PDF_MAX_PAGES } from './pdf.js';
+import { planSchema, progressSchema, metricsSchema } from './studyPlan.js';
 import { z } from 'zod';
 
 export const AGENT_LIMITS = { documents: 5, source: 50000, goal: 4000, bodyBytes: 512 * 1024,
@@ -18,6 +19,7 @@ export const snapshotSchema = z.object({ id: text(200), title: text(500), format
 export const agentRequestSchema = z.object({ requestId: z.uuid(), taskType: z.literal('study_materials'),
   goal: text(AGENT_LIMITS.goal), primaryDocumentId: text(200),
   documents: z.array(snapshotSchema).min(1).max(AGENT_LIMITS.documents),
+  resumeChunks: z.array(text(220)).min(1).max(5).optional(),
   history: z.array(z.object({ question: text(4000), answer: text(12000) }).strict()).max(2).default([]),
 }).strict().refine(r => new Set(r.documents.map(d => d.id)).size === r.documents.length, '资料 ID 重复')
   .refine(r => r.documents.some(d => d.id === r.primaryDocumentId), '主资料不在本次范围中')
@@ -54,12 +56,16 @@ const progress = z.object({ stepId: text(220), label: text(200), round: z.number
 const failure = z.object({ code: text(80), message: text(1000) }).strict();
 export const agentPayloadSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('run_started'), payload: z.object({ primaryDocumentId: text(200) }).strict() }),
+  z.object({ type: z.literal('study_plan'), payload: planSchema }),
+  z.object({ type: z.literal('study_progress'), payload: progressSchema }),
+  z.object({ type: z.literal('run_metrics'), payload: metricsSchema }),
+  z.object({ type: z.literal('run_budget_exhausted'), payload: failure.extend({ partial: reportSchema.optional(), passages: z.array(evidenceSchema).max(5).optional() }) }),
   ...(['model_started', 'model_finished', 'tool_started', 'tool_finished'] as const).map(type => z.object({ type: z.literal(type), payload: progress })),
   z.object({ type: z.literal('tool_failed'), payload: progress.extend({ message: text(1000) }) }),
   z.object({ type: z.literal('report_ready'), payload: reportSchema }),
   z.object({ type: z.literal('run_completed'), payload: z.object({ model: text(100), rounds: z.number().int().positive(),
     calls: z.number().int().nonnegative(), outputTokens: z.number().int().nonnegative().nullable() }).strict() }),
-  ...(['run_failed', 'run_cancelled', 'run_budget_exhausted'] as const).map(type => z.object({ type: z.literal(type), payload: failure })),
+  ...(['run_failed', 'run_cancelled'] as const).map(type => z.object({ type: z.literal(type), payload: failure })),
 ]);
 export type AgentPayload = z.infer<typeof agentPayloadSchema>;
 export const agentEventSchema = z.object({ protocolVersion: z.literal(1), requestId: z.uuid(), runId: z.uuid(),
