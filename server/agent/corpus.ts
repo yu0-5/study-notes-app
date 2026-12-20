@@ -1,9 +1,12 @@
 import { versionText } from '../../shared/pdf.js';
 import { createHash } from 'node:crypto';
 import { AGENT_LIMITS, normalizeDocument, pointCount, type DocumentSnapshot, type Evidence } from '../../shared/agent.js';
+import { createCitationCatalog } from './citationCatalog.js';
 import { indexDocument } from './documentIndex.js';
 
 export const hashDocument = (text: string) => createHash('sha256').update(text).digest('hex');
+// Each Kangxi radical maps to one Han character. Excerpt offsets stay valid.
+export const foldRadicals = (text: string) => text.replace(/[\u2f00-\u2fd5]/gu, char => char.normalize('NFKC'));
 export class ToolError extends Error {
   code: string;
   constructor(code: string, message: string) { super(message); this.code = code; }
@@ -49,7 +52,7 @@ export function createCorpus(documents: DocumentSnapshot[]) {
   }
   const read = new Map<string, Evidence>();
   return {
-    documents, chunks, read,
+    documents, chunks, read, citations: createCitationCatalog(),
     list: () => documents.map(d => ({ id: d.id, title: Array.from(d.title).slice(0, 200).join(''), contentHash: d.contentHash, characters: pointCount(d.normalizedContent),
       ...(d.format === 'pdf' ? { firstPage: d.firstPage, format: 'pdf' } : {}) })),
     outline(documentId: string, cursor = 0) {
@@ -74,12 +77,14 @@ export function createCorpus(documents: DocumentSnapshot[]) {
     },
     search(query: string, ids: string[] | undefined, topK: number) {
       if (ids?.some(id => !documents.some(d => d.id === id))) throw new ToolError('OUT_OF_SCOPE', '只能检索本次选定资料');
-      const lower = query.toLowerCase();
+      // PDF extraction can use compatibility glyphs like ⼈ for 人. Keep original citations intact.
+      const lower = foldRadicals(query).toLowerCase();
       const terms = lower.match(/[a-z0-9_]+|[\p{Script=Han}]+/gu) ?? [lower];
       const tokens = [...new Set(terms.flatMap(t => /\p{Script=Han}/u.test(t) && t.length > 2
         ? [t, ...Array.from({ length: t.length - 1 }, (_, i) => t.slice(i, i + 2))] : [t]))];
       return fitResults(chunks.filter(c => !ids || ids.includes(c.documentId)).map(c => {
-        const content = c.text.toLowerCase(); const title = metadata.get(c.chunkId)!.sectionTitle.toLowerCase();
+        const content = foldRadicals(c.text).toLowerCase();
+        const title = foldRadicals(metadata.get(c.chunkId)!.sectionTitle).toLowerCase();
         const score = tokens.reduce((n, t) => n + (content.includes(t) ? t.length : 0) + (title.includes(t) ? t.length * 2 : 0), 0);
         const match = tokens.find(t => content.includes(t));
         const offset = match ? Math.max(0, content.indexOf(match) - 60) : 0;

@@ -1,12 +1,11 @@
-//一个项目可以包含多份资料，每份资料通过projectId表示自己属于哪个项目
-export type StudyProject = {
-  id:string;
-  name:string;
-};
+import type { PdfReview } from '../utils/pdfReview.js';
 
 export type StudyDocument = {
+  pdfReview?: PdfReview;
+  pdfVerified?: number[];
   id: string;
-  projectId: string;
+  /** 仅用于兼容旧存档；界面和新建资料不再使用项目分组。 */
+  projectId?: string;
   title: string;
   format: 'text' | 'markdown' | 'pdf';
   content: string;

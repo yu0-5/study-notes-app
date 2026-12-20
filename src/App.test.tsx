@@ -57,8 +57,8 @@ describe('删除资料的页面联动', () => {
     expect(screen.getByRole('button', { name: '停止回答' })).toBeDefined();
     expect((screen.getByRole('textbox', { name: '学习诉求' }) as HTMLTextAreaElement).value)
       .toBe('下一问');
-    await act(async () => { await vi.runAllTimersAsync(); });
-    expect(screen.getByText('回答已完成，模型：test-model')).toBeDefined();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.getByText('研读完成')).toBeDefined();
     expect(screen.getByRole('button', { name: '删除资料：资料 A' })).toBeDefined();
   });
 
@@ -77,7 +77,7 @@ describe('删除资料的页面联动', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: '发送' }));
     await act(async () => { await vi.runAllTimersAsync(); });
-    expect(screen.getByText('回答已完成，模型：test-model')).toBeDefined();
+    expect(screen.getByText('研读完成')).toBeDefined();
     expect(screen.queryByText('解释一下这个概念', { exact: true })).toBeNull();
 
     const before = JSON.parse(localStorage.getItem('study-workspace-v1')!);
@@ -97,7 +97,7 @@ describe('删除资料的页面联动', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除资料：资料 B' }));
     expect(screen.getByRole('button', { name: '停止回答' })).toBeDefined();
     await act(async () => { await vi.runAllTimersAsync(); });
-    expect(screen.getByText('回答已完成，模型：test-model')).toBeDefined();
+    expect(screen.getByText('研读完成')).toBeDefined();
     expect(screen.getByRole('button', { name: '删除资料：资料 A' })).toBeDefined();
   });
 

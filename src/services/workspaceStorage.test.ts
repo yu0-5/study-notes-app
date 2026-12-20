@@ -4,14 +4,14 @@ import { loadWorkspace, saveWorkspace, workspaceChangedSince, workspaceRevision 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { localStorage.clear(); });
 
-it('读取旧版笔记并为缺少 format、projectId 的旧资料补齐默认值', () => {
+it('读取旧版笔记，兼容缺少 format 或带旧 projectId 的资料', () => {
   localStorage.setItem('study-notes', JSON.stringify({ 'doc-1': '旧笔记' }));
   expect(loadWorkspace().notes['doc-1']).toBe('旧笔记');
   localStorage.setItem('study-workspace-v1', JSON.stringify({
     documents: [{ id: 'legacy', title: '旧资料', content: '旧正文' }], notes: {},
   }));
   expect(loadWorkspace().documents[0]).toMatchObject({
-    id: 'legacy', format: 'text', projectId: 'project-default',
+    id: 'legacy', format: 'text',
   });
 });
 

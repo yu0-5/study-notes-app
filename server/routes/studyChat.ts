@@ -1,18 +1,17 @@
 import { Router } from 'express';
 import { once } from 'node:events';
 import { chatInputSchema } from '../validators/chatInput.js';
-import { streamStudyChat } from '../services/studyChat.js';
+import { streamOrganizeNotes } from '../services/organizeNotes.js';
 
 type ChatDependencies = {
-  stream: typeof streamStudyChat;
+  stream: typeof streamOrganizeNotes;
   acquire: () => (() => void) | null;
-  path?: '/api/chats/stream' | '/api/notes/organize/stream';
   schema?: typeof chatInputSchema;
 };
 
-export function createStudyChatRouter({ stream, acquire, path = '/api/chats/stream', schema = chatInputSchema }: ChatDependencies) {
+export function createStudyChatRouter({ stream, acquire, schema = chatInputSchema }: ChatDependencies) {
   const router = Router();
-  router.post(path, async (request, response) => {
+  router.post('/api/notes/organize/stream', async (request, response) => {
     const validated = schema.safeParse(request.body as unknown);
     if (!validated.success) {
       response.status(400).json({ code: 'VALIDATION_ERROR',

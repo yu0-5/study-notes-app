@@ -89,7 +89,7 @@ export function NoteEditor({
             <textarea
               className="note-editor"
               aria-label="我的笔记"
-              placeholder="读懂 AI 讲解后，用自己的话整理重要知识点、例子和疑问"
+              placeholder="记录重点、例子和疑问"
               value={note}
               disabled={editDisabled}
               onChange={(event) => onNoteChange(event.target.value)}

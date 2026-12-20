@@ -4,8 +4,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createAgentRouter } from './agentRuns.js';
-import { hashDocument } from '../agent/corpus.js';
-import type { AgentModel } from '../agent/modelAdapter.js';
+import { createCorpus, hashDocument } from '../agent/corpus.js';
+import type { AgentModel, ModelReply } from '../agent/modelAdapter.js';
 import { streamAgent } from '../../src/services/agentApi.js';
 import { agentRequestSchema, type AgentEvent } from '../../shared/agent.js';
 import { jsonBodyParser } from '../middleware/jsonBody.js';
@@ -48,41 +48,96 @@ it('章节工具经过 HTTP/SSE 前端引用校验，最终报告携带真实原
   });
 });
 
-it('真实 HTTP + Runtime + 工具 + 前端消费者完整闭环，依据只能来自实际读取', async () => {
+it('真实 HTTP 经搜索和读取后拒绝错误引用，修正后才返回报告', async () => {
   let round = 0;
+  let evidenceId = '';
   await withServer(async messages => {
     round++; const prev = messages.findLast(m => m.role === 'tool')!;
     const name = round === 1 ? 'search_documents' : round === 2 ? 'read_passage' : 'submit_report';
+    if (round === 3) evidenceId = JSON.parse(prev.content!)[0].evidenceId;
+    if (round === 4) expect(JSON.parse(prev.content!).error).toBeDefined();
     const args = round === 1 ? { query: '状态' } : round === 2 ? { chunkId: JSON.parse(prev.content!)[0].chunkId }
       : { title: '状态学习', sections: [{ id: 's1', title: '状态提升', markdown: '共享状态集中管理。', basis: 'source',
-        citations: [{ evidenceId: JSON.parse(prev.content!)[0].evidenceId, quote: text }] }], limitations: [] };
+        citations: [{ evidenceId, quote: round === 3 ? '错误引文' : text }] }], limitations: [] };
     return { model: 'fixture', content: '', outputTokens: 20, toolCalls: [{ id: `call-${round}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] };
   }, async (_url, locked) => {
     const events: AgentEvent[] = [];
     const report = await streamAgent(input, new AbortController().signal, e => events.push(e));
     expect(report.sections[0].citations[0].evidence.text).toBe(text);
     expect(events.map(e => e.seq)).toEqual(events.map((_, i) => i + 1));
+    const toolFailure = events.find(e => e.data.type === 'tool_failed');
+    const reportEvents = events.filter(e => e.data.type === 'report_ready');
+    expect(reportEvents).toHaveLength(1);
+    expect(toolFailure?.seq).toBeLessThan(reportEvents[0].seq);
+    expect(round).toBe(4);
     expect(events.at(-1)?.data.type).toBe('run_completed');
     expect(locked()).toBe(false);
   });
 });
-it('非法正文 hash 不占锁，忙碌拒绝，断开会停止忽略 signal 的上游并解锁', async () => {
+it('非法正文 hash 不占锁，忙碌拒绝，断开后可重试且旧模型回复不会执行', async () => {
   let aborted = false;
-  await withServer(async (_messages, signal) => {
+  let resolveOldModel: ((reply: ModelReply) => void) | undefined;
+  const retryGoal = '重试：解释状态提升';
+  const oldRounds = vi.fn();
+  const chunkId = createCorpus(input.documents).chunks[0].chunkId;
+  await withServer(async (messages, signal) => {
+    const { goal } = JSON.parse(messages[1].content ?? '{}');
+    if (goal === retryGoal) {
+      const read = messages.findLast(message => message.role === 'tool');
+      const name = read ? 'submit_report' : 'read_passage';
+      const args = read ? { title: '状态提升', sections: [{ id: 's', title: '共享状态', markdown: '由公共父组件管理。', basis: 'source',
+        citations: [{ evidenceId: JSON.parse(read.content)[0].evidenceId, quote: text }] }], limitations: [] } : { chunkId };
+      return { model: 'retry-model', content: '', outputTokens: 20,
+        toolCalls: [{ id: `retry-${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] };
+    }
+    oldRounds();
     signal.addEventListener('abort', () => { aborted = true; }, { once: true });
-    return new Promise(() => {});
+    return new Promise(resolve => { resolveOldModel = resolve; });
   }, async (url, locked) => {
     expect((await post(url, { ...input, documents: [{ ...input.documents[0], contentHash: '0'.repeat(64) }] })).status).toBe(400);
     expect(locked()).toBe(false);
     const controller = new AbortController(); const response = await post(url, input, controller.signal);
+    await vi.waitFor(() => expect(resolveOldModel).toBeTypeOf('function'));
     expect((await post(url)).status).toBe(409);
     controller.abort(); await response.body?.cancel().catch(() => {});
     await vi.waitFor(() => { expect(locked()).toBe(false); expect(aborted).toBe(true); });
+    resolveOldModel?.({ model: 'old-model', content: '', outputTokens: 20,
+      toolCalls: [{ id: 'late-call', type: 'function', function: { name: 'list_documents', arguments: '{}' } }] });
+
+    const retry = { ...input, requestId: '550e8400-e29b-41d4-a716-446655440001', goal: retryGoal };
+    const report = await streamAgent(retry, new AbortController().signal, () => {});
+    expect(report.sections[0].citations[0].evidence.text).toBe(text);
+    expect(oldRounds).toHaveBeenCalledTimes(1);
+    expect(locked()).toBe(false);
   });
 });
 it('上游错误通过任务失败事件返回，前端不假报成功，锁仍释放', async () => {
   await withServer(async () => { throw new Error('模型不可用'); }, async (_url, locked) => {
     await expect(streamAgent(input, new AbortController().signal, () => {})).rejects.toThrow('模型不可用');
     expect(locked()).toBe(false);
+  });
+});
+
+it('HTTP/SSE 引用编号无效时反馈可选编号，修正后交付精确引文', async () => {
+  let round = 0;
+  const id = createCorpus(input.documents).chunks[0].chunkId;
+  await withServer(async messages => {
+    round++;
+    const previous = JSON.parse(messages.findLast(m => m.role === 'tool')?.content ?? '{}');
+    if (round === 2) expect(previous[0].quotes).toEqual({ 'R1.1': text });
+    if (round === 3) expect(previous.error.repair.availableRefs).toEqual(['R1.1']);
+    const name = round === 1 ? 'read_passage' : 'submit_report';
+    const args = round === 1 ? { chunkId: id } : { title: '讲解', sections: [{
+      id: 's', title: '状态提升', markdown: '共享状态集中管理。', basis: 'source',
+      citations: [{ ref: round === 2 ? 'R9.9' : previous.error.repair.availableRefs[0] }],
+    }], limitations: [] };
+    return { model: 'fixture', content: '', outputTokens: 24,
+      toolCalls: [{ id: 'ref-' + round, type: 'function', function: { name, arguments: JSON.stringify(args) } }] };
+  }, async () => {
+    const events: AgentEvent[] = [];
+    const result = await streamAgent(input, new AbortController().signal, event => events.push(event));
+    expect(result.sections[0].citations[0]).toMatchObject({ evidenceId: id, quote: text });
+    expect(events.filter(event => event.data.type === 'report_ready')).toHaveLength(1);
+    expect(events.at(-1)?.data.type).toBe('run_completed');
   });
 });

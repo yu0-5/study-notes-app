@@ -1,0 +1,4 @@
+interface:
+  display_name: "StudyNotes 互动导师开发"
+  short_description: "Implement and verify StudyNotes classroom workflows"
+  default_prompt: "使用 $studynotes-tutor-dev 按开发手册执行我指定的工作包，并报告实际回归证据。"

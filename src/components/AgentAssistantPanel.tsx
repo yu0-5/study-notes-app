@@ -1,3 +1,4 @@
+import { coverageWarning } from '../utils/agentInput';
 import { useId, useRef, useState } from 'react';
 import type { DocumentImporter, StudyDocument } from '../types/document';
 import type { LearningAgent, AgentRecord } from '../hooks/useAgentRun';
@@ -16,7 +17,7 @@ function RunSteps({ record }: { record: AgentRecord }) {
   if (!steps.length) return record.status === 'running' ? <p role="status">正在准备资料……</p> : null;
   return <details className="agent-steps"><summary>执行步骤 · {steps.length}</summary><ol>{steps.map(step => {
     const result = record.events.find(e => (e.data.type === 'model_finished' || e.data.type === 'tool_finished' || e.data.type === 'tool_failed') && e.data.payload.stepId === step.stepId)?.data;
-    return <li key={step.stepId}>{step.label}<span>{result?.type === 'tool_failed' ? '未成功，调整中' : result ? '完成' : record.status === 'running' ? '进行中' : '已结束'}</span>
+    return <li key={step.stepId}>{step.label}<span>{result?.type === 'tool_failed' ? (record.status === 'running' ? '未成功，调整中' : '未通过') : result ? '完成' : record.status === 'running' ? '进行中' : '已结束'}</span>
       {result?.type === 'tool_failed' && <p>{result.payload.message}</p>}</li>;
   })}</ol></details>;
 }
@@ -101,7 +102,7 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
               </section>}
             </section>)}
             {record.report.limitations.length > 0 && <details className="agent-limitations"><summary>资料边界</summary>{record.report.limitations.map((p, i) => <p key={i}>{p}</p>)}</details>}
-            <p className="agent-completed">回答已完成，模型：{record.model ?? 'AI'}</p>
+            <p className="agent-completed">研读完成{record.model === 'demo-offline' ? ' · 离线演示' : ''}</p>
           </div>}
           {record.error && <p role={record.status === 'cancelled' ? 'status' : 'alert'}>{record.error}</p>}
           {record === agent.records.at(-1) && agent.canRetry && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { onRunStart(); void agent.retryLastReply(); }}>重试这条回答</button>}
@@ -113,6 +114,7 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
       <LearningRequestComposer key={document?.id ?? 'empty'} value={agent.draft} onChange={agent.changeDraft} disabled={disabled}
         compact showSuggestions={agent.records.length === 0} inputDisabled={!document} onImport={onImport} onSubmit={() => { if (scopeRef.current) scopeRef.current.open = false; onRunStart(); void agent.send(); }}
         submitDisabled={!document || agent.isReplying || Boolean(agent.sourceError)} actionLabel="发送" attachmentTitle={document?.title} />
+      {!agent.sourceError && coverageWarning(agent.scope) && <p className="pdf-coverage">{coverageWarning(agent.scope)}</p>}
       {agent.sourceError && <p role="alert" className="input-error">{agent.sourceError}</p>}
     </div>
   </section>;

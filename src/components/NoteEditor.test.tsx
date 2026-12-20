@@ -3,10 +3,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { NoteEditor } from './NoteEditor';
 import type { NoteExportResult } from '../utils/noteExport';
-import { streamStudyChat } from '../services/studyChatApi';
+import { streamNoteOrganization } from '../services/noteOrganizationApi';
 
-vi.mock('../services/studyChatApi', () => ({ streamStudyChat: vi.fn() }));
-beforeEach(() => vi.mocked(streamStudyChat).mockReset().mockResolvedValue({ model: 'm', content: '# 整理后的笔记\n\n- 重点甲\n- 重点乙' }));
+vi.mock('../services/noteOrganizationApi', () => ({ streamNoteOrganization: vi.fn() }));
+beforeEach(() => vi.mocked(streamNoteOrganization).mockReset().mockResolvedValue({ model: 'm', content: '# 整理后的笔记\n\n- 重点甲\n- 重点乙' }));
 
 afterEach(cleanup);
 

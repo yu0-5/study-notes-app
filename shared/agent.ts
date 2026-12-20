@@ -32,14 +32,17 @@ export const evidenceSchema = z.object({ evidenceId: text(220), documentId: text
   end: z.number().int().positive(), lineStart: z.number().int().positive(), lineEnd: z.number().int().positive(),
   text: text(1200) }).strict().refine(e => e.end - e.start === e.text.length && e.lineEnd >= e.lineStart);
 export type Evidence = z.infer<typeof evidenceSchema>;
-const citationInput = z.object({ evidenceId: text(220), quote: text(300) }).strict();
-export const reportInputSchema = z.object({ title: text(160), sections: z.array(z.object({
-  id: text(80), title: text(160), markdown: text(4000), basis: z.enum(['source', 'supplement']),
-  citations: z.array(citationInput).max(3),
+export const citationInput = z.object({ evidenceId: text(220), quote: text(300) }).strict();
+export function reportSchemaFor<C extends z.ZodType>(citation: C) {
+  return z.object({ title: text(160), sections: z.array(z.object({
+    id: text(80), title: text(160), markdown: text(4000), basis: z.enum(['source', 'supplement']),
+    citations: z.array(citation).max(3),
 }).strict().refine(s => s.basis !== 'source' || s.citations.length > 0, '原文结论必须附引用')).min(1).max(8),
   limitations: z.array(text(500)).max(6),
 }).strict().refine(r => new Set(r.sections.map(s => s.id)).size === r.sections.length, '章节 ID 重复')
   .refine(r => r.sections.reduce((n, s) => n + pointCount(s.markdown), 0) <= 20000, '讲解超过长度限制');
+}
+export const reportInputSchema = reportSchemaFor(citationInput);
 export type ReportInput = z.infer<typeof reportInputSchema>;
 export const reportSchema = z.object({ title: text(160), sections: z.array(z.object({ id: text(80), title: text(160),
   markdown: text(4000), basis: z.enum(['source', 'supplement']),

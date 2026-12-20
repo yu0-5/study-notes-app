@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
+const apiTarget = 'http://127.0.0.1:' + Number(process.env.STUDY_API_PORT ?? 3001)
 export default defineConfig({
   plugins: [
     react(),
@@ -17,8 +18,12 @@ export default defineConfig({
   //浏览器请求 Vite 地址下的 /api 路径时，由 Vite 转发给后端
   server: {
     proxy: {
+      '/api/lessons/': {
+        target: apiTarget,
+        ws: true,
+      },
       '/api': {
-        target: 'http://127.0.0.1:3001',
+        target: apiTarget,
         changeOrigin: true,
       },
     },

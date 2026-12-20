@@ -10,15 +10,25 @@ export function scopePdf(doc: StudyDocument, range?: PageRange): ScopedDocument 
   const pages = doc.content.split(PAGE_BREAK);
   const { from, to } = range ?? { from: 1, to: pages.length };
   const valid = Number.isInteger(from) && Number.isInteger(to) && from >= 1 && from <= to && to <= pages.length;
-  return { ...doc, pageCount: pages.length, firstPage: valid ? from : 0,
+  return { id: doc.id, title: doc.title, format: doc.format, pageCount: pages.length, firstPage: valid ? from : 0,
     content: valid ? pages.slice(from - 1, to).join(PAGE_BREAK) : '' };
+}
+
+export function coverageWarning(documents: ScopedDocument[]): string {
+  const gaps = documents.flatMap(doc => {
+    if (doc.format !== 'pdf' || !doc.content.trim()) return [];
+    const missing = doc.content.split(PAGE_BREAK).flatMap((text, i) => text.trim() ? [] : [i + (doc.firstPage ?? 1)]);
+    return missing.length ? [doc.title + ' 第 ' + missing.slice(0, 5).join('、') +
+      (missing.length > 5 ? ' 等 ' + missing.length : '') + ' 页'] : [];
+  });
+  return gaps.length ? gaps.join('，') + ' 没有可用文字，本次将跳过。' : '';
 }
 
 export function agentScopeError(documents: ScopedDocument[]): string {
   if (!documents.length) return '请选择或上传学习资料';
   if (documents.length > AGENT_LIMITS.documents) return '一次最多选择 5 份资料';
   if (documents.some(d => d.firstPage === 0)) return '请在“本次研读”中填写有效的 PDF 起止页码';
-  if (documents.some(d => d.format === 'pdf' && !d.content.trim())) return '所选 PDF 页没有可提取文字，可阅读原件或更换研读页码';
+  if (documents.some(d => d.format === 'pdf' && !d.content.trim())) return '所选 PDF 页没有可提取文字，请在阅读器中识别并确认文字，或更换页码';
   if (documents.some(d => !d.content.trim())) return '所选资料中有空白正文';
   const count = documents.reduce((n, d) => n + Array.from(normalizeDocument(d.content)).length, 0);
   if (count > AGENT_LIMITS.source && documents.some(d => d.format === 'pdf')) {

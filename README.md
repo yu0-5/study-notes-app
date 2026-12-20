@@ -2,13 +2,13 @@
 
 React / TypeScript / Express 的本地资料学习项目，现已加入受限工具调用的资料研读 Agent。用户给学习目标，模型按需搜索和读取选定资料，提交带原文引用的讲解；理解后由用户摘录、编辑、整理与导出个人笔记。
 
-这是参考 AskSia 公开学习流程的独立实现，不声称复现其私有架构。页面只使用真实 DeepSeek API，失败明确报错，不自动退回模拟答案。
+这是参考 AskSia 公开学习流程的独立实现，不声称复现其私有架构。正常模式使用真实 DeepSeek API，失败明确报错；`npm run demo` 提供明确标识的离线 Agent 演示，不伪装成真实模型回答。
 
 ## 功能与流程
 
 - 浏览器内导入严格 UTF-8 TXT / Markdown，单文件不超过 1 MiB，拒绝空文件、异常编码与 NUL 内容。导入时不上传原文件。
-- PDF.js 在本地提取 PDF 文字，保留空白页和原文件页序。单文件最多 20 MiB、300 页，提取文字上限为 100 万个 UTF-16 代码单元。需要密码的文件请先解密。
-- 原版视图可缩放、翻页或输入页码。切换到“文字”后可选中段落加入笔记。扫描页可看原版，暂无 OCR。复杂表格、公式和多栏排版的提取顺序可能与原版不同。
+- PDF.js 在本地提取 PDF 文字，保留空白页和原文件页序。单文件最多 64 MiB、300 页，提取文字上限为 100 万个 UTF-16 代码单元。需要密码的文件请先解密。
+- 原版视图可缩放、翻页或输入页码。切换到“文字”后可选中段落加入笔记。扫描页可以按需识别或手动录入。复杂表格、公式和多栏排版的提取顺序可能与原版不同。
 - 导入后进入资料库、原文、AI 助手三栏，资料库可收起。助手顶部“本次研读”可选择当前资料之外的参考材料。
 - 一次最多 5 份、合计 50,000 个 Unicode 码点；目标最多 4,000 码点。发送时选定文本快照提交给后端，初轮模型只得到目录与目标，通过工具读取需要的片段。
 - 工具为 `list_documents`、`get_document_outline`、`read_section`、`search_documents`、`read_passage`、`submit_report`，全部只读或提交内存报告。整体导学先查看章节目录，局部答疑按需搜索。模型不执行任意代码，不自动修改个人笔记。
@@ -16,13 +16,23 @@ React / TypeScript / Express 的本地资料学习项目，现已加入受限工
 - Markdown 识别 ATX 标题层级与围栏代码；短代码块整体保留，超长或未闭合代码标记 `partialCode`。TXT 以全文章节导航，不把井号识别为标题。Setext 标题暂不支持。
 - 目录和章节正文分别分页，返回 `nextCursor`；章节读取仅包含自身正文，不自动包含子章节。目录不登记已读证据，只有实际返回的正文可引用。章节 ID 绑定资料身份和版本。
 - 搜索按正文和章节标题匹配，不把文件标题当作所有片段的相关依据；同分按资料及原文顺序返回。关键词检索仍可能漏召回，同义理解不是已实现能力。
-- 报告引用只能来自本次真正读取过的原文，检查版本与精确引文。点击引用可核对原文。文本引用显示行号，PDF 引用会跳转至原文件对应页。跨资料查看后可返回主资料。通用知识单独标记 AI 补充。来源存在不证明结论语义完全正确。
+- 报告引用只能来自本次真正读取过的原文。读取工具按段返回编号，模型选择编号，服务端从当前任务的证据表还原连续原文。服务端和浏览器都会核对资料版本与精确引文。点击引用可核对原文。文本引用显示行号，PDF 引用会跳转至原文件对应页。跨资料查看后可返回主资料。通用知识单独标记 AI 补充。来源存在不证明结论语义完全正确。
 - 执行步骤实时推送，工具调用参数支持跨流分片聚合，完整校验后才执行；最终结构化报告经校验后整体展示，不是逐字流式展示最终报告。
 - 按主资料隔离草稿与任务结果；默认最近 10 个任务可展开。最近两份成功报告可作为下一问历史，合计最多 12,000 码点并标记省略；完整记录仍在页面内存。
 - 支持停止、失败重试与任务身份隔离。重试新建任务并沿用原目标和资料快照，不是断点续传；不会清空下一问草稿。
-- 原文和讲解可选文加入个人笔记；查看引用不改变笔记归档目标，保留用户先学习再记笔记的流程。
+- 原文和讲解可选文加入笔记，也可直接“制成闪卡”；弹窗会带入资料、PDF 页码和引文。查看引用不改变笔记归档目标。
 - 个人笔记“编辑”页发起 AI 整理，“笔记”页展示候选；确认才替换，新编辑阻止旧结果覆盖，支持条件撤销。整理只提交已有笔记，上限 20,000 码点，输出超限安全失败。
-- 在“我的笔记 → 笔记”中点击“保存全部资料与笔记”，PDF 原件写入 IndexedDB，提取文本、资料信息和笔记写入 localStorage。丢失原件时仍可查看已保存的文字。存储配额不足时请保留当前页面并导出笔记。导出 Markdown 包含未保存正文，并清理下载资源。
+- 在“我的笔记 → 笔记”中点击“保存全部资料与笔记”，PDF 原件写入 IndexedDB，提取文本、资料信息和笔记写入 localStorage。新导入资料完成研读后会尝试自动落盘，失败仍保留未保存状态、报告和重试入口。丢失原件时仍可查看已保存的文字。存储配额不足或版本冲突时仍可预览并导出当前草稿。
+
+## PDF 扫描页与手写讲义
+
+1. 在项目根目录的 `.env` 设置独立的 `VISION_API_KEY`，使用火山方舟 API Key。可选 `VISION_BASE_URL` 默认指向 https://ark.cn-beijing.volces.com/api/v3 ，`VISION_MODEL` 默认为 `doubao-seed-2-0-lite-260428`。配置后重启 `npm run dev:all`。演示模式关闭云端视觉，原版阅读和手动录入仍可用。
+2. 浏览器在读取页数后打开预览，同时按页提取文字。导入本身不调用云端。打开“识别文字”可选当前页或指定范围内无文字且无草稿的页，每次最多 20 页。已有文字的页面可选择“补充识别”。
+3. 点击“发送并识别”会将所列页逐页渲染为 JPEG，通过后端转发给配置的视觉模型，可能产生费用。请先核对页码和隐私内容。停止或切换资料会中断剩余任务，已发出的请求仍可能计费。失败页可重试。
+4. 对照原版检查公式、上下标和表格归属，再点“确认使用”。混合页请先删掉重复的文字，只追加缺少的部分。确认后的文字按原页进入新研读、课堂和测验，既有课堂继续使用开课时的资料。引用校验以已确认文字为准，不能自动证明转录与图片完全一致。
+5. 点击“保存资料与笔记”保存 PDF 原件、已核对文字和未完成的草稿。刷新后可接着核对。同一资料自动跳过已有草稿的页面，重新导入会作为新资料处理。
+
+后端在 `server/models/registry.ts` 统一装配研读、课堂、语音和视觉提供方。`POST /api/pdf/recognize` 仅接收单页 JPEG（最多 4 MiB），只返回通过 `shared/vision.ts` 校验的内容块和疑点。服务端单独限制为一个识别任务，单页超时 90 秒。测试通过注入替身运行，不产生推理费用。
 
 ## 学习计划
 
@@ -94,9 +104,37 @@ npm.cmd run dev:all
 npm.cmd run demo
 ```
 
-`DEMO_MODE=1` 只把 Agent 的模型替换为内置离线替身，**仍然经过真实的 Agent 循环、工具执行、引用校验、SSE 与前端状态机**，可展示执行步骤、带引用的报告、引用回跳、笔记整理等流程，但不会调用大模型、不消耗额度。笔记整理、测验和闪卡 AI 建议等其它模型入口仍需真实密钥，演示模式下会明确报错。启动前请先关闭已运行的 `dev:server` / `dev:all`，避免 3001 端口被旧进程占用。
+`DEMO_MODE=1` 为资料研读和互动课堂使用内置模型，并为课堂提供测试音频和固定语音转写。开课、图推进、原文验证和页面交互都经过实际应用代码。启动后在首页点击“离线演示”，载入会计原理讲义，在右侧选择“互动课堂”并输入学习目标。
+
+- 离线可用：资料研读与互动课堂、引用回跳、笔记编辑与导出、本地保存、手动闪卡与复习。
+- 仍需真实密钥：笔记 AI 整理、随堂测验、闪卡 AI 拟题。
+- 正常模式首次打开是真空态，不自动注入演示资料；已经保存的旧资料仍可读取。
+
+启动前请关闭已运行的 `dev:server` / `dev:all`，避免 3001 端口被旧进程占用。启动脚本直接用当前 Node.js 运行本地 Vite 与 tsx 入口，不依赖 `spawn('npm.cmd')`。
+
+## 使用互动课堂
+
+1. 导入或选择资料，有需要时先用“本次研读”设置 PDF 页码和参考资料范围。打开右侧“互动课堂”，输入一个知识点并开始讲解。
+2. 点击“开启声音”和“开启麦克风”进入语音模式。也可以逐段点“本段已读完”走完整个文字课堂。播放中开口或点“打断讲解”会保留当前板书，答疑后从中断段落的开头续讲。
+3. 最后一段播完或明确确认读完后，课堂会问一道理解检查题。提交回答后可以看到反馈，答错或理由不足时进入补讲和再检查。
+4. 在讲解或“回看本堂内容”里打开引用。PDF 引用可以定位到原阅读器的页码。
+
+正常模式使用 `MODEL_API_KEY`、`MODEL_BASE_URL` 和 `MODEL_NAME` 配置课堂模型。云端语音默认使用豆包流式语音识别 2.0 小时版（`VOICE_ASR_PROFILE=volc.seedasr.sauc.duration`）及语音合成 2.0 字符版（`VOICE_TTS_PROFILE=seed-tts-2.0`）。先前使用极速版的用户可保留 `volc.bigasr.auc_turbo`，该模式在发言结束后整句转写。
+
+麦克风开启后由浏览器本地检测开口。检测到语音时先停播，再为当前发言建立 WebSocket，分包发送单声道 16 kHz PCM。Express 校验课堂、回合与段落，使用后端密钥连接[双向流式识别接口](https://docs.volcengine.com/docs/doubao-voice/large-model-streaming-automatic-speech-recognition-api-1?lang=zh)。中间字幕只用于显示，最终转写才交给课堂答疑或判分。停止课堂或取消发言会关闭识别连接。部署代理需允许 `/api/lessons/:id/speech` 的 WebSocket 升级并保留原始 Host 和 Origin。
+
+### 语音配置和排查
+
+- 在[豆包语音控制台](https://docs.volcengine.com/docs/doubao-voice/quick-start-new-console?lang=zh)的同一项目里核实计费并开通流式语音识别 2.0 小时版和语音合成 2.0 字符版。在「API Key 管理」复制密钥到项目根目录 `.env` 的 `VOICE_API_KEY`，音色库中已授权的音色 ID 填在 `VOICE_TTS_SPEAKER`。修改后重启 `npm.cmd run dev:all`。打开 [/api/health](http://127.0.0.1:5173/api/health) 时，`streamingAsr: true` 表示已选择流式识别。若返回 403 或 45000030，检查该密钥所属项目的开通状态和音色权限。
+- Windows 主机安装了简体中文语音合成和识别包时，可用 `npm.cmd run dev:windows` 强制在后端用 Windows PowerShell 的 System.Speech 处理录音和朗读。模型仍使用 DeepSeek，转写文本及课堂选中的证据会发送给模型。缺少语音密钥时默认尝试此方式，`VOICE_WINDOWS_FALLBACK=0` 可禁用自动选择。已配置云服务但请求失败时，界面允许改用文字，不自动切换供应商。
+- 打开 [/api/health](http://127.0.0.1:5173/api/health) 查看 `voice`。值为 `live` 代表已选云服务，授权仍需实际调用验证。`windows` 为本机中文语音，`demo` 为固定测试音频，`unavailable` 为文字课堂。
+- 首次测试戴上耳机，在第二段开启麦克风和声音，开口提问并观察板书是否暂停。再用外放复测，确认讲稿不会变成提问。检测到与正在播放的讲稿相同的长片段时，课堂会关闭麦克风并续讲，避免反复触发。每次发言最多录制 12 秒。
+
+课堂状态保存在当前后端进程内，空闲 30 分钟失效。切走课堂面板会结束本次课堂。可用 `node node_modules/vitest/vitest.mjs run server/routes/lessons.test.ts server/lessons server/voice src/features/lesson` 复跑课堂和语音适配器回归。
 
 ## 使用 Agent
+
+研读请求由 Express 的 `POST /api/agent/runs/stream` 接收，后端用 LangGraph.js 调度模型调用、工具执行和发出报告。报告引用校验失败时，工具错误会回到模型供下一轮修正。React 通过 SSE 接收进度和校验通过的报告。
 
 1. 导入或打开 PDF、TXT 或 Markdown。
 2. 展开“本次研读”，选择需要对照的资料。可为每份 PDF 单独指定起止页。例如只选第 3 至 5 页，资料快照就只包含这三页的文字，引用仍使用原文件页码。当前资料作为笔记默认归档目标。
@@ -107,7 +145,7 @@ npm.cmd run demo
 选定文本会提交到本地后端，并根据工具读取和历史需要发送到模型服务。没有 multipart 文件上传，不代表资料文本永远不离开浏览器。
 
 - 任务与本次 HTTP 连接绑定，停止或断开就取消，不在后台继续运行。手动保存后可恢复资料、个人笔记、学习计划和错题；当前页面、选中资料、研读报告与草稿、复习页筛选与翻面状态保存在 sessionStorage，刷新后恢复，关闭标签页即清除。
-- 多标签页同时打开时，工作台存档带修订号；保存前检测到其他标签页已写入会拒绝覆盖并提示，需先保留当前修改再刷新合并，不会静默丢失笔记。
+- 多标签页同时打开时，工作台存档带修订号。支持 Web Locks 的浏览器会把 PDF 原件写入、版本复核和最终提交放在同一个跨标签互斥边界；发现其他标签页已写入时拒绝覆盖，本页修改和导出能力保留。不支持 Web Locks 的浏览器退化为当前标签页串行，跨标签页不能保证原子性。
 
 ## 运行边界
 
@@ -119,7 +157,7 @@ npm.cmd run demo
 - API 请求体不超过 512 KiB，资料 hash、范围、ID、格式与运行时数据都做校验。引用预算按码点，位置按规范化原文的 UTF-16 下标。
 - 删除任务参与的任一资料会取消活动任务；删除主资料同时清除其页面会话。删除持久化需要点击保存。
 - localStorage 与 IndexedDB 按来源隔离。localhost 与 127.0.0.1、不同端口不共享数据，无跨设备同步。
-- 当前支持 PDF、TXT 和 Markdown。暂不支持 OCR、音频、联网搜索、语音白板、长期学习档案、桌面文件操作、账号、云同步或断点恢复。
+- 当前支持 PDF、TXT 和 Markdown 文本资料，互动课堂支持语音输入和播报。音频文件导入、联网搜索、长期学习档案、桌面文件操作、账号、云同步和跨进程课程恢复仍在当前范围之外。
 - 关键词检索可能漏掉语义相关内容，模型仍可能遗漏或误解，引用检查不是知识正确性证明。
 - 适合本地单用户演示，公开部署前需补齐身份、权限、限流、用户配额与数据隔离。
 
@@ -132,11 +170,12 @@ server/agent/documentIndex.ts        ATX 标题层级、代码围栏与原文片
 server/agent/corpus.ts               快照版本、分段与确定性检索
 server/agent/tools.ts                白名单工具、参数及引用检查
 server/agent/modelAdapter.ts         模型工具调用流解析
-server/agent/runtime.ts              有限执行循环、取消、预算与工具结果回传
+server/agent/runtime.ts              LangGraph.js 研读图、取消、预算与工具结果回传
 server/routes/agentRuns.ts           Agent SSE 路由、任务锁与连接清理
 src/hooks/useAgentRun.ts             主资料归档、任务身份、停止与重试
 src/services/agentApi.ts             事件归属、顺序、引用与终结校验
 src/components/AgentAssistantPanel.tsx 多资料选择、执行步骤、报告与引用查看
+src/services/workspaceLock.ts       PDF 写入、版本复核与最终提交的跨标签互斥
 src/hooks/useWorkspace.ts            导入、笔记、删除、保存与未保存状态
 shared/quiz.ts                       测验契约、判分与错题去重
 server/routes/quizzes.ts             试卷生命周期、请求取消和交卷
@@ -151,6 +190,7 @@ src/services/pdfDocument.ts          PDF.js 按需加载和文本提取
 src/services/pdfStorage.ts           IndexedDB 原件读写与清理
 shared/pdf.ts                        PDF 分页、版本绑定和引用页码校验
 src/components/NoteOrganization.tsx  整理候选、过期保护与条件撤销
+src/services/noteOrganizationApi.ts  笔记整理 SSE 请求与协议校验
 src/components/ReviewPage.tsx        闪卡复习队列、评分与回看原文
 src/components/FlashcardDialog.tsx    闪卡创建与 AI 建议
 src/hooks/useReviewClock.ts          到期闪卡计时
@@ -161,7 +201,7 @@ server/agent/demoModel.ts            免密钥演示模型（仅 DEMO_MODE）
 scripts/dev-all.mjs                  一条命令同时启动前后端
 ```
 
-主学习入口是 POST /api/agent/runs/stream，笔记整理是 POST /api/notes/organize/stream。历史 /api/chats/stream、generation 服务与测试保留兼容，页面不提供模拟模式或引擎下拉框。
+主学习入口是 POST /api/agent/runs/stream，笔记整理是 POST /api/notes/organize/stream。旧聊天与 generation 接口及无调用方的前端链路已移除；正常页面不提供模拟模式或引擎下拉框。
 
 ## 验证
 
@@ -170,12 +210,12 @@ npm.cmd run check
 npm.cmd run eval:retrieval
 ```
 
-包含 ESLint、Vitest、两份 SSE/模型流解析脚本、TypeScript 与生产构建。GitHub Actions 在 push 和 pull request 执行 npm ci 和 npm run check，具体远程结果以 Actions 页面为准。
+包含 ESLint、Vitest、两份 SSE/模型流解析脚本、TypeScript 与生产构建。另可用 `npm run check:demo` 检查离线 Runtime；先运行 `npm run demo`，再执行 `npm run check:demo:http`，可验证真实 HTTP/SSE 链路确实使用 `demo-offline` 且引用来自讲义正文。GitHub Actions 在 push 和 pull request 执行 npm ci 和 npm run check，具体远程结果以 Actions 页面为准。
 
 `eval:retrieval` 输出 12 个固定离线检索案例的 JSON 结果（同一案例集也由 Vitest 在 CI 执行）。覆盖中文、英文、混合查询、代码标识符、标题误匹配及无答案；另有章节结构、分页、代码边界、长资料和真实本机 HTTP/SSE 回归。它是可复现的初始定位基线，不代表真实模型任务完成率或相对旧版的收益。真实模型长资料评测仍需独立授权与费用预算。
 
-新增回归覆盖工具自主选择与结果回传、版本与引用、参数分片、预算、真实本地 HTTP 取消、SSE 异常、迟到回调、多资料选择与笔记归档；原存储、整理、导出与历史聊天测试保留。测试使用可控上游，不调用付费模型。
+新增回归覆盖工具自主选择与结果回传、版本与引用、参数分片、预算、真实本地 HTTP 取消、SSE 异常、迟到回调、多资料选择与笔记归档，以及 PDF 等待期间跨标签保存和冲突导出。测试使用可控上游，不调用付费模型。
 
 浏览器验收使用离线模型替身，实际经过生产 Runtime、工具、HTTP、SSE 与 React；这验证工程链路，不代替真实模型的任务质量评估。项目未提供真实用户规模、线上收益或性能基准，面试时区分已实现机制、验证证据与规划。
 
-`server/scripts/runDeepSeekGeneration.ts` 为付费模型调试脚本，不属于默认测试或 CI。已有阶段验收记录见 docs/acceptance.md，其中旧版本行为应结合日期理解。
+已有阶段验收记录见 docs/acceptance.md，其中旧版本行为应结合日期理解。

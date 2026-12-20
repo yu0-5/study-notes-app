@@ -4,12 +4,12 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, it, vi } from 'vitest';
 import { createStudyChatRouter } from './studyChat.js';
-import type { streamStudyChat } from '../services/studyChat.js';
+import type { streamOrganizeNotes } from '../services/organizeNotes.js';
 
 const input = { requestId: '550e8400-e29b-41d4-a716-446655440000', documentId: 'a',
   documentTitle: '资料', sourceText: '原文', question: '问题', history: [] };
 
-async function withServer(stream: typeof streamStudyChat, test: (url: string, locked: () => boolean) => Promise<void>) {
+async function withServer(stream: typeof streamOrganizeNotes, test: (url: string, locked: () => boolean) => Promise<void>) {
   let locked = false;
   const app = express();
   app.use(express.json());
@@ -21,7 +21,7 @@ async function withServer(stream: typeof streamStudyChat, test: (url: string, lo
   const server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
-    await test(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/chats/stream`, () => locked);
+    await test(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/notes/organize/stream`, () => locked);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

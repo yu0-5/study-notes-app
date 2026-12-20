@@ -148,7 +148,7 @@ export default function ReviewPage({ cards, now, documents, disabled, warning, h
             documents.length ? '从资料中选一段原文，或在随堂测验的解析里点击「制成闪卡」。' : '先导入一份资料，再开始制卡。'}</p>
           <button type="button" onClick={onHome}>{documents.length ? '返回首页' : '去导入资料'}</button>
         </section>}
-      <footer>本次已评分 {count} 次 · FSRS 根据记忆表现安排下次复习</footer>
+      <footer>本次已评分 {count} 次 · 根据记忆表现安排下次复习</footer>
     </div>
   </main>;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { streamAgent } from '../services/agentApi';
 import { readSession, writeSession } from '../services/sessionState';
-import { agentScopeError, createAgentInput, scopePdf, type PageRange } from '../utils/agentInput';
+import { agentScopeError, createAgentInput, scopePdf, type PageRange, type ScopedDocument } from '../utils/agentInput';
 import type { StudyDocument } from '../types/document';
 import type { AgentEvent, AgentRunRequest, RunStatus, StudyReport } from '../../shared/agent';
 
@@ -25,9 +25,10 @@ function loadAgentSession(): AgentSession {
   return { ...saved, records };
 }
 
-export type AgentRecord = { id: string; primaryDocumentId: string; scopeIds: string[]; goal: string; status: RunStatus;
+export type AgentRecord = { id: string; primaryDocumentId: string; scopeIds: string[]; goal: string; displayGoal?: string; status: RunStatus;
   events: AgentEvent[]; report?: StudyReport; error?: string; input?: AgentRunRequest; model?: string };
 type Active = { id: string; sourceId: string; scopeIds: string[]; controller: AbortController };
+type LaunchOptions = { original?: AgentRunRequest; source?: ScopedDocument; displayGoal?: string };
 export function useAgentRun(documents: StudyDocument[], selected: StudyDocument | undefined, disabled: boolean) {
   const [session] = useState(loadAgentSession);
   const [drafts, setDrafts] = useState<Record<string, string>>(session.drafts ?? {});
@@ -52,18 +53,21 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
       ...prev, [source]: prev[source].map(r => r.id === recordId ? change(r) : r),
     });
   }
-  async function launch(goal: string, original?: AgentRunRequest) {
-    if (!selected || disabled || activeRef.current || (!original && sourceError) || !goal.trim() || Array.from(goal.trim()).length > 4000) return;
+  async function launch(goal: string, { original, source, displayGoal }: LaunchOptions = {}) {
+    const requestScope = source ? [source] : scope;
+    const scopeError = source ? agentScopeError(requestScope) : sourceError;
+    if (!selected || disabled || activeRef.current || (source && source.id !== selected.id) ||
+      (!original && scopeError) || !goal.trim() || Array.from(goal.trim()).length > 4000) return;
     const sourceId = original?.primaryDocumentId ?? selected.id;
     const recordId = crypto.randomUUID();
-    const task: Active = { id: recordId, sourceId, scopeIds: original?.documents.map(d => d.id) ?? scope.map(d => d.id), controller: new AbortController() };
+    const task: Active = { id: recordId, sourceId, scopeIds: original?.documents.map(d => d.id) ?? requestScope.map(d => d.id), controller: new AbortController() };
     activeRef.current = task; setBusy(selected.title);
-    const record: AgentRecord = { id: recordId, primaryDocumentId: sourceId, scopeIds: task.scopeIds, goal: goal.trim(), status: 'running', events: [] };
+    const record: AgentRecord = { id: recordId, primaryDocumentId: sourceId, scopeIds: task.scopeIds, goal: goal.trim(), displayGoal, status: 'running', events: [] };
     setRecords(prev => ({ ...prev, [sourceId]: [...(prev[sourceId] ?? []).map(r => ({ ...r, input: undefined })), record] }));
-    if (!original) setDrafts(prev => ({ ...prev, [sourceId]: '' }));
+    if (!original && !source) setDrafts(prev => ({ ...prev, [sourceId]: '' }));
     try {
       const previous = (records[sourceId] ?? []).filter((r): r is AgentRecord & { report: StudyReport } => r.status === 'completed' && Boolean(r.report));
-      const input = original ? { ...original, requestId: crypto.randomUUID() } : await createAgentInput(sourceId, scope, goal, previous);
+      const input = original ? { ...original, requestId: crypto.randomUUID() } : await createAgentInput(sourceId, requestScope, goal, source ? [] : previous);
       if (activeRef.current !== task) return;
       task.controller.signal.throwIfAborted();
       update(sourceId, recordId, r => ({ ...r, input }));
@@ -116,8 +120,10 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
       setScopes(prev => { const ids = prev[id] ?? []; return { ...prev, [id]: ids.includes(documentId) ? ids.filter(x => x !== documentId) : [...ids, documentId] }; });
     },
     send: (goal = drafts[id] ?? '') => launch(goal), stop, clearDocument,
+    explainMistake: (goal: string, source: ScopedDocument, displayGoal: string) => launch(goal, { source, displayGoal }),
     retryLastReply: () => last?.input && last.status !== 'completed' && documents.some(d => d.id === last.primaryDocumentId) &&
-      last.scopeIds.every(scopeId => documents.some(d => d.id === scopeId)) ? launch(last.goal, last.input) : Promise.resolve(),
+      last.scopeIds.every(scopeId => documents.some(d => d.id === scopeId))
+      ? launch(last.goal, { original: last.input, displayGoal: last.displayGoal }) : Promise.resolve(),
     canRetry: Boolean(last?.input && last.status !== 'completed' && last.scopeIds.every(scopeId => documents.some(d => d.id === scopeId))),
   };
 }

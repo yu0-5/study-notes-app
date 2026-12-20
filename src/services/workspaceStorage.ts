@@ -2,10 +2,9 @@ import { flashcardSchema, cardKey, type Flashcard } from '../../shared/cards';
 import { createQuoteChecker } from '../utils/sourceQuote';
 import { mistakeSchema, type Mistake } from '../../shared/quiz';
 import { planSchema, type StudyPlan } from '../../shared/plan';
+import { pdfReviewSchema } from '../utils/pdfReview';
 import { PAGE_BREAK } from '../../shared/pdf';
-import { DEFAULT_PROJECT_ID } from '../data/initialProjects';
 import type { StudyDocument } from '../types/document';
-import { initialDocuments } from '../data/initialDocuments';
 
 const WORKSPACE_STORAGE_KEY = 'study-workspace-v1';
 const LEGACY_NOTES_STORAGE_KEY = 'study-notes';
@@ -93,7 +92,7 @@ export function loadWorkspace(): WorkspaceLoadResult {
       const oldResult = loadNotes();
 
       return {
-        documents: initialDocuments,
+        documents: [],
         notes: oldResult.notes,
         error: oldResult.error,
         revision,
@@ -134,10 +133,13 @@ export function loadWorkspace(): WorkspaceLoadResult {
     const savedDocuments: StudyDocument[] = parsed.documents.map(
       (doc) => ({
         id: doc.id,
-        projectId: doc.projectId ?? DEFAULT_PROJECT_ID,
         title: doc.title,
         content: doc.content,
-        format:doc.format ?? 'text'
+        format:doc.format ?? 'text',
+        ...(doc.format === 'pdf' ? {
+          pdfReview: pdfReviewSchema.safeParse(doc.pdfReview).data,
+          pdfVerified: Array.isArray(doc.pdfVerified) ? doc.pdfVerified.filter(Number.isInteger) : undefined,
+        } : {}),
 
   })
 );
@@ -199,7 +201,7 @@ export function loadWorkspace(): WorkspaceLoadResult {
     console.error('读取工作台失败', error);
 
     return {
-      documents: initialDocuments,
+      documents: [],
       notes: {},
       error: '读取工作台失败，编辑和保存已暂停，请排查后刷新重试',
       revision,

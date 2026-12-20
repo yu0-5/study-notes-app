@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "dev:all": "node scripts/dev-all.mjs",
+    "dev:windows": "node scripts/dev-all.mjs --windows-voice",
     "demo": "node scripts/dev-all.mjs --demo",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
@@ -16,15 +17,19 @@
     "eval:live": "tsx server/scripts/evaluateLive.ts",
     "eval:retrieval": "tsx server/scripts/evaluateRetrieval.ts",
     "test:parsers": "tsx server/scripts/checkSseParser.ts && tsx server/scripts/checkDeepSeekStreamParser.ts",
+    "check:demo": "tsx scripts/checkDemoModel.ts",
+    "check:demo:http": "tsx scripts/checkDemoHttp.ts",
     "check": "npm run lint && npm test && npm run build"
   },
   "dependencies": {
+    "@langchain/langgraph": "1.8.1",
     "express": "^5.3.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "ts-fsrs": "^6.0.1",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -35,6 +40,7 @@
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.2",
     "eslint": "^10.13.0",
     "eslint-plugin-react-hooks": "^7.1.1",

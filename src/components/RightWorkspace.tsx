@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 
-const tabs = ['ai', 'notes', 'quiz'] as const;
+const tabs = ['ai', 'notes', 'quiz', 'lesson'] as const;
 export type RightPanel = typeof tabs[number];
-const labels = { ai: 'AI 助手', notes: '我的笔记', quiz: '随堂测验' };
+const labels = { ai: 'AI 助手', notes: '我的笔记', quiz: '随堂测验', lesson: '互动课堂' };
 
 type RightWorkspaceProps = {
   activePanel: RightPanel;
@@ -11,11 +11,12 @@ type RightWorkspaceProps = {
   aiPanel: ReactNode;
   notesPanel: ReactNode;
   quizPanel: ReactNode;
+  lessonPanel: ReactNode;
 };
 
-export function RightWorkspace({ activePanel, onPanelChange, aiPanel, notesPanel, quizPanel }: RightWorkspaceProps) {
+export function RightWorkspace({ activePanel, onPanelChange, aiPanel, notesPanel, quizPanel, lessonPanel }: RightWorkspaceProps) {
   const id = useId();
-  const panels = { ai: aiPanel, notes: notesPanel, quiz: quizPanel };
+  const panels = { ai: aiPanel, notes: notesPanel, quiz: quizPanel, lesson: lessonPanel };
   const tabList = useRef<HTMLDivElement>(null);
   const previousPanel = useRef(activePanel);
   useEffect(() => {

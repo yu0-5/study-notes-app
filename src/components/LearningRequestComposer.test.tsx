@@ -20,6 +20,18 @@ it('自由输入与示例报告修改，示例保留原有诉求', () => {
   expect(input.onChange.mock.calls.at(-1)?.[0]).toContain('参考回答');
 });
 
+it('快捷问题重复点击不重复追加，并保留手写内容', () => {
+  const input = props();
+  const view = render(<LearningRequestComposer {...input} value="我的草稿" />);
+  fireEvent.click(screen.getByRole('button', { name: '梳理重点' }));
+  const once = input.onChange.mock.calls.at(-1)?.[0] as string;
+  expect(once).toContain('我的草稿\n');
+  view.rerender(<LearningRequestComposer {...input} value={once} />);
+  fireEvent.click(screen.getByRole('button', { name: '梳理重点' }));
+  expect(input.onChange).toHaveBeenLastCalledWith(once);
+  expect(once.match(/请梳理这份资料/g)).toHaveLength(1);
+});
+
 it('回车提交，Shift+Enter 和输入法组合状态不提交', () => {
   const input = props();
   render(<LearningRequestComposer {...input} />);

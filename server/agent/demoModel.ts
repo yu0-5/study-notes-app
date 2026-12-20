@@ -11,20 +11,18 @@ function toolResults(messages: CompletionMessage[]): { id: string; result: unkno
   });
 }
 
-function findEvidence(messages: CompletionMessage[]): { evidenceId: string; quote: string } | undefined {
+function findEvidence(messages: CompletionMessage[]) {
   for (const { result } of toolResults(messages).reverse()) {
     const passages = Array.isArray(result) ? result : (result as { passages?: unknown[] })?.passages;
     if (!Array.isArray(passages)) continue;
     for (const passage of passages) {
-      if (typeof passage !== 'object' || passage === null) continue;
-      const p = passage as Record<string, unknown>;
-      if (typeof p.evidenceId !== 'string' || typeof p.text !== 'string') continue;
-      const quote = p.text.split(/[\n。]/).find(line => line.trim().length >= 8)?.trim();
-      if (!quote) continue;
-      return { evidenceId: p.evidenceId, quote: Array.from(quote).slice(0, 120).join('') };
+      const quotes = passage?.quotes;
+      if (!quotes || typeof quotes !== 'object') continue;
+      for (const [ref, text] of Object.entries(quotes)) {
+        if (typeof text === 'string' && text.trim().length >= 8) return { ref };
+      }
     }
   }
-  return undefined;
 }
 
 export const demoAgentModel: AgentModel = async (messages, signal) => {
@@ -57,7 +55,7 @@ export const demoAgentModel: AgentModel = async (messages, signal) => {
   if (!outline) {
     return reply('查看第一份资料的章节目录。', [call('get_document_outline', { documentId: first.id })]);
   }
-  const section = outline.items[0];
+  const section = outline.items.find(item => item.title.includes('会计的目标')) ?? outline.items[0];
   if (!section) throw new Error('演示资料没有可读取的章节');
 
   const evidence = findEvidence(messages);
@@ -66,25 +64,25 @@ export const demoAgentModel: AgentModel = async (messages, signal) => {
   }
 
   const report = {
-    title: '演示讲解（未调用真实模型）',
+    title: '会计如何提供决策信息｜离线研读',
     sections: [{
       id: 's1',
-      title: '依据原文的演示章节',
+      title: '先理解会计的整体目标',
       markdown: [
-        '这是由内置演示数据生成的讲解，用于离线展示完整研读流程。',
+        '会计的核心不是单纯记录收支，而是把经济活动加工成能帮助决策的信息。这个过程包含三个连续动作：**确认**哪些事项进入核算，**计量**它们应以多少金额记录，再把结果**传递**给需要作出判断的人。',
         '',
-        '它经过了与线上相同的 Agent 循环、工具执行、引用校验和 SSE 推送，但**没有调用大模型**，不代表真实模型的理解质量。',
+        '因此，阅读一份会计资料时，可以始终追问：发生了什么经济事项？金额如何确定？最终信息提供给谁、用于什么判断？',
       ].join('\n'),
       basis: 'source' as const,
-      citations: [{ evidenceId: evidence.evidenceId, quote: evidence.quote }],
+      citations: [evidence],
     }, {
       id: 's2',
-      title: '可以继续尝试',
-      markdown: '点击上方引用可核对原文；选中文本可加入笔记，再体验笔记整理、随堂测验与闪卡复习。',
+      title: '用购入设备检查理解',
+      markdown: '以企业购入设备为例：先判断支出是否形成资产，这是确认；再确定设备的入账成本，这是计量；最后通过资产负债表和附注呈现，这是传递。你可以回到原文核对定义，再把这三个步骤整理成笔记或闪卡。',
       basis: 'supplement' as const,
       citations: [],
     }],
-    limitations: ['当前为免密钥演示模式，所有讲解均为预置模板；要获得真实 AI 分析，请配置 .env 后使用 npm run dev:server 启动。'],
+    limitations: ['本报告由离线演示内容生成，未调用真实模型，仅用于体验研读、引用和回看原文。'],
   };
 
   return reply('根据读取到的原文提交演示报告。', [call('submit_report', report)]);

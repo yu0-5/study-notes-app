@@ -1,5 +1,4 @@
 import { useMemo, type ComponentProps } from 'react';
-import { initialProjects } from '../data/initialProjects';
 import { DocumentSidebar } from './DocumentSidebar';
 
 type DocumentLibraryProps = Pick<
@@ -58,7 +57,6 @@ export function DocumentLibrary({
         onSelect={onSelect}
         onImport={onImport}
         searchQuery={searchQuery}
-        projects={initialProjects}
         deleteDisabled={disabled}
         onDelete={onDelete}
       />

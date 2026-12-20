@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
 import { PAGE_BREAK } from '../../shared/pdf';
+import type { PdfUpdate } from '../utils/pdfReview';
 import type { StudyDocument } from '../types/document';
+import { PdfRecognition } from './PdfRecognition';
 import { readPdf } from '../services/pdfStorage';
 
 type Props = {
   document: StudyDocument;
   original?: Blob;
+  onUpdate?: (id: string, update: PdfUpdate) => void;
+  loadingMessage?: string;
   page: number;
   onPage: (page: number) => void;
   onBack?: () => void;
@@ -62,7 +66,7 @@ function PdfCanvas({ pdf, page, zoom }: { pdf: PDFDocumentProxy; page: number; z
   </>;
 }
 
-export function PdfReader({ document: doc, original, page, onPage, onBack }: Props) {
+export function PdfReader({ document: doc, original, page, onPage, onBack, onUpdate, loadingMessage }: Props) {
   const pages = useMemo(() => doc.content.split(PAGE_BREAK), [doc.content]);
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [failed, setFailed] = useState(false);
@@ -122,11 +126,14 @@ export function PdfReader({ document: doc, original, page, onPage, onBack }: Pro
         <button type="button" aria-label="放大" disabled={zoom >= 250} onClick={() => setZoom(zoom + 25)}>＋</button>
       </>}
     </div>
+    {loadingMessage ? <p className="pdf-status" role="status">{loadingMessage}</p>
+      : onUpdate && <PdfRecognition doc={doc} pages={pages} page={page} pdf={pdf} onPage={onPage}
+        onUpdate={onUpdate} onConfirmed={() => setAsText(true)} />}
     {failed && <p className="pdf-status" role="alert">原件读取失败，已切换到保存的文字。请重新导入以查看原版。</p>}
     <div key={page + '-' + textMode} className="pdf-scroll" tabIndex={0} aria-label={'第 ' + page + ' 页内容'}>
-      {!current && <p className="pdf-status">本页未提取到文字，图片内容无法用于研读。</p>}
+      {textMode && !current && <p className="pdf-status">可在原版核对后添加本页文字。</p>}
       {textMode
-        ? <div className="pdf-text" data-note-selectable>{current}</div>
+        ? <div className="pdf-text" data-note-selectable data-note-page={page}>{current}</div>
         : pdf ? <PdfCanvas pdf={pdf} page={page} zoom={zoom} /> : <p role="status">正在打开 PDF…</p>}
     </div>
   </main>;

@@ -134,7 +134,7 @@ export function LearningRequestComposer({
       {showSuggestions && <div className="request-suggestions" aria-label="学习诉求示例">
         {home && <span>快速开始</span>}
         {suggestions.map(([label, prompt]) => <button type="button" key={label} disabled={controlsDisabled || inputDisabled}
-          onClick={() => onChange(value.trim() ? `${value.trim()}\n${prompt}` : prompt)}>{label}</button>)}
+          onClick={() => onChange(value.includes(prompt) ? value : value.trim() ? `${value.trim()}\n${prompt}` : prompt)}>{label}</button>)}
       </div>}
       {(tooLong || count > 0) && <p id={`${id}-hint`} className="request-hint">
         {tooLong && `学习诉求不能超过 ${LEARNING_REQUEST_LIMIT} 个字符`}

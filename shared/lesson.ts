@@ -1,0 +1,77 @@
+import { z } from 'zod';
+import { evidenceSchema } from './agent.js';
+
+const text = (max: number) => z.string().trim().min(1).max(max);
+const id = z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/);
+const point = z.number().finite().min(8).max(92);
+export const boardItem = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('note'), id, label: text(160) }).strict(),
+  z.object({ kind: z.literal('relations'), id, label: text(80),
+    nodes: z.array(z.object({ id, label: text(40), x: point, y: point }).strict()).min(2).max(6),
+    edges: z.array(z.object({ from: id, to: id }).strict()).min(1).max(9),
+  }).strict().refine(item => {
+    const ids = new Set(item.nodes.map(node => node.id));
+    return ids.size === item.nodes.length
+      && item.edges.every(edge => edge.from !== edge.to && ids.has(edge.from) && ids.has(edge.to));
+  }, '关系图节点重复或连线指向无效节点'),
+]);
+const citationInput = z.object({ evidenceId: text(220), quote: text(300) }).strict();
+const board = z.array(boardItem).max(3).refine(items => new Set(items.map(item => item.id)).size === items.length);
+const speech = z.object({ title: text(80), narration: text(440), board, citations: z.array(citationInput).max(3) }).strict();
+const question = z.object({ prompt: text(220), criterion: text(400) }).strict();
+
+export const planSchema = z.object({
+  title: text(100),
+  segments: z.array(speech.extend({ citations: z.array(citationInput).min(1).max(3) })).min(3).max(5)
+    .refine(segments => segments.some(segment => segment.board.some(item => item.kind === 'note'))
+      && segments.some(segment => segment.board.some(item => item.kind === 'relations')), '课堂需要要点和关系图'),
+  check: question,
+  limitations: z.array(text(240)).max(4),
+}).strict();
+export const replySchema = speech;
+export const gradeSchema = z.object({
+  verdict: z.enum(['understood', 'needs_practice', 'uncertain']),
+  feedback: speech,
+  nextCheck: question.nullable(),
+}).strict().refine(grade => grade.verdict === 'understood' || grade.nextCheck !== null, '需要补讲时须提供新的检查题');
+export type Plan = z.infer<typeof planSchema>;
+export type LessonReply = z.infer<typeof replySchema>;
+export type LessonGrade = z.infer<typeof gradeSchema>;
+export type BoardItem = z.infer<typeof boardItem>;
+
+const cueSchema = speech.extend({
+  id,
+  kind: z.enum(['main', 'reply', 'question', 'feedback']),
+  citations: z.array(citationInput.extend({ evidence: evidenceSchema })).max(3),
+});
+export type LessonCue = z.infer<typeof cueSchema>;
+
+export const lessonSnapshotSchema = z.object({
+  lessonId: z.uuid(),
+  title: text(100),
+  phase: z.enum(['presenting', 'listening', 'explaining', 'checking', 'completed', 'stopped']),
+  turn: z.number().int().positive(),
+  revision: z.number().int().positive(),
+  step: z.number().int().nonnegative(),
+  total: z.number().int().positive(),
+  cue: cueSchema.nullable(),
+  question: text(220).nullable(),
+  lastPlayedId: id.nullable(),
+  limitations: z.array(text(240)).max(6),
+  outcome: z.enum(['understood', 'needs_practice', 'skipped']).nullable(),
+  latestAnswer: z.object({ text: text(1200), verdict: gradeSchema.shape.verdict }).nullable(),
+  voice: z.enum(['live', 'windows', 'demo', 'unavailable']),
+}).strict();
+export type LessonSnapshot = z.infer<typeof lessonSnapshotSchema>;
+
+export const lessonActionSchema = z.object({
+  actionId: z.uuid(),
+  turn: z.number().int().positive(),
+  cueId: id.nullable(),
+  action: z.discriminatedUnion('type', [
+    z.object({ type: z.enum(['played', 'interrupt', 'resume', 'skip', 'stop']) }).strict(),
+    z.object({ type: z.literal('ask'), text: text(1200) }).strict(),
+    z.object({ type: z.literal('answer'), text: text(1200) }).strict(),
+  ]),
+}).strict();
+export type LessonAction = z.infer<typeof lessonActionSchema>;

@@ -9,6 +9,15 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
+it('正常模式首次打开是真实空态，演示讲义不会自动注入', () => {
+  localStorage.clear();
+  render(<App />);
+  expect(screen.getByText('还没有资料，点击 ＋ 上传第一份学习材料。')).toBeDefined();
+  expect(screen.queryByText('演示讲义：会计如何提供决策信息')).toBeNull();
+  expect(screen.getByRole('button', { name: /载入会计原理讲义/ })).toBeDefined();
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+});
+
 it('首页通过加号导入后进入三栏，保留诉求；收起和重新展开不丢资料或输入', async () => {
   const view = render(<App />);
   const home = screen.getByRole('main');

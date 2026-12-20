@@ -7,6 +7,7 @@ import '../cards.css';
 
 type Props = {
   question?: SolvedQuestion;
+  excerpt?: { text: string; documentId: string; page?: number };
   documents: StudyDocument[];
   selectedId: string;
   initialPage?: number;
@@ -17,18 +18,18 @@ type Props = {
   onSave: (cards: Flashcard[]) => Promise<boolean>;
 };
 
-export default function FlashcardDialog({ question, documents, selectedId, initialPage, cards, disabled, hasChanges, onClose, onSave }: Props) {
+export default function FlashcardDialog({ question, excerpt, documents, selectedId, initialPage, cards, disabled, hasChanges, onClose, onSave }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const source = useRef<HTMLTextAreaElement>(null);
   const active = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [id, setId] = useState(question?.evidence.documentId ?? selectedId);
+  const [id, setId] = useState(question?.evidence.documentId ?? excerpt?.documentId ?? selectedId);
   const doc = documents.find(d => d.id === id) ?? documents[0];
   const pages = useMemo(() => sourcePages(doc), [doc]);
-  const [page, setPage] = useState(question?.evidence.page ?? initialPage ?? 1);
+  const [page, setPage] = useState(question?.evidence.page ?? excerpt?.page ?? initialPage ?? 1);
   const text = pages[page - 1] ?? '';
-  const [quote, setQuote] = useState(question?.quote ?? (text.length <= 1200 ? text.trim() : ''));
+  const [quote, setQuote] = useState(question?.quote ?? excerpt?.text ?? (text.length <= 1200 ? text.trim() : ''));
   const [front, setFront] = useState(question?.stem ?? '');
   const [back, setBack] = useState(question ?
     question.options[letters.indexOf(question.answer)] + '\n' + question.explanation : '');
@@ -39,8 +40,13 @@ export default function FlashcardDialog({ question, documents, selectedId, initi
 
   useEffect(() => {
     const element = dialog.current!;
-    element.showModal?.();
-    return () => { active.current?.abort(); element.close?.(); };
+    if (element.showModal) element.showModal();
+    else element.setAttribute('open', '');
+    return () => {
+      active.current?.abort();
+      if (element.close) element.close();
+      else element.removeAttribute('open');
+    };
   }, []);
 
   function changeSource(next: StudyDocument, number: number) {
@@ -86,7 +92,7 @@ export default function FlashcardDialog({ question, documents, selectedId, initi
 
   return <dialog className="card-dialog" ref={dialog} aria-labelledby="card-title"
     onCancel={event => { event.preventDefault(); if (!disabled) onClose(); }}>
-    <header><h2 id="card-title">{question ? '从测验制卡' : '新建闪卡'}</h2>
+    <header><h2 id="card-title">{question ? '从测验制卡' : excerpt ? '从原文制卡' : '新建闪卡'}</h2>
       <button type="button" onClick={onClose} disabled={disabled}>取消</button></header>
     <fieldset disabled={pending || disabled}>
       {question ? <p>请把选择题改写成无需选项就能回答的问题，核对答案后再保存。</p> : <>

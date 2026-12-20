@@ -96,17 +96,31 @@ it('空白笔记不可导出', () => {
   expect(downloadMarkdownNote).not.toHaveBeenCalled();
 });
 
-it('本地保存失败后仍能导出内存中的笔记', () => {
+it('本地保存失败后仍能导出内存中的笔记', async () => {
   openNotes();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('空间不足'); });
   fireEvent.change(screen.getByRole('textbox', { name: '我的笔记' }), { target: { value: '保存失败也能导出' } });
   fireEvent.click(screen.getByRole('button', { name: '笔记' }));
-  fireEvent.click(screen.getByRole('button', { name: '保存全部资料与笔记' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存全部资料与笔记' })); });
   expect(screen.getByText(/保存失败，修改仍保留/)).toBeDefined();
   fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '导出 Markdown' }));
   expect(downloadMarkdownNote).toHaveBeenCalledWith('资料 A', '保存失败也能导出');
+});
+
+it('保存冲突时仍可导出当前草稿', async () => {
+  openNotes();
+  fireEvent.change(screen.getByRole('textbox', { name: '我的笔记' }), { target: { value: '当前标签页草稿' } });
+  const saved = JSON.parse(localStorage.getItem('study-workspace-v1')!);
+  localStorage.setItem('study-workspace-v1', JSON.stringify({ ...saved, revision: 2 }));
+  fireEvent.click(screen.getByRole('button', { name: '笔记' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存全部资料与笔记' })); });
+  expect(screen.getByText(/另一个标签页已保存更新/)).toBeDefined();
+  const button = screen.getByRole('button', { name: '导出 Markdown' }) as HTMLButtonElement;
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  expect(downloadMarkdownNote).toHaveBeenCalledWith('资料 A', '当前标签页草稿');
 });
 
 it('导入未完成时阻止导出，避免来源在读取期间切换', async () => {
@@ -133,8 +147,8 @@ it('导入未完成时阻止导出，避免来源在读取期间切换', async (
 it('读取损坏的存储时禁用导出并保留原数据', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   localStorage.setItem('study-workspace-v1', '{invalid-json');
-  const view = render(<App />);
-  fireEvent.click(view.container.querySelector('.home-document')!);
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: '资料' }));
   fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   const button = screen.getByRole('button', { name: '导出 Markdown' }) as HTMLButtonElement;

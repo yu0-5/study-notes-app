@@ -14,10 +14,12 @@ type HomePageProps = {
   onImport: DocumentImporter;
   onStart: () => void;
   onOpenDocument: (id: string) => void;
+  onLoadDemo?: () => void;
 };
 
 export function HomePage({
   documents, document, plan, onPlan, request, onRequestChange, disabled, message, onImport, onStart, onOpenDocument,
+  onLoadDemo,
 }: HomePageProps) {
   return (
     <main className="home-page">
@@ -31,6 +33,9 @@ export function HomePage({
             disabled={disabled} onImport={onImport} onSubmit={onStart}
             submitDisabled={!document || !request.trim()} attachmentTitle={document?.title} actionLabel="开始研读" />
           {message && <p role="status" className="home-feedback">{message}</p>}
+          {onLoadDemo && <button type="button" className="home-plan" onClick={onLoadDemo} disabled={disabled}>
+            <span>离线演示</span><strong>载入会计原理讲义</strong><span>不调用真实模型 →</span>
+          </button>}
         </section>
         {plan && <button type="button" className="home-plan" onClick={onPlan} disabled={disabled}>
           <span>学习计划</span><strong>{plan.goal}</strong>

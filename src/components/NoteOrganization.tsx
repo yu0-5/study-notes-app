@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { streamStudyChat } from '../services/studyChatApi';
+import { streamNoteOrganization } from '../services/noteOrganizationApi';
 import { createStreamTextBuffer } from '../utils/streamTextBuffer';
 import { MarkdownPreview } from './MarkdownPreview';
 
@@ -35,9 +35,9 @@ export function NoteOrganization({ documentId, title, note, disabled, showOrgani
       if (taskRef.current === controller) setPartial((previous) => previous + text);
     });
     try {
-      const result = await streamStudyChat({ requestId: crypto.randomUUID(), documentId,
+      const result = await streamNoteOrganization({ requestId: crypto.randomUUID(), documentId,
         documentTitle: title, sourceText: original, question: '仅调整已有笔记的逻辑顺序和 Markdown 格式，保留原意与细节，不扩写。', history: [] },
-      controller.signal, (text) => { if (!controller.signal.aborted && taskRef.current === controller) buffer.push(text); }, '/api/notes/organize/stream');
+      controller.signal, (text) => { if (!controller.signal.aborted && taskRef.current === controller) buffer.push(text); });
       controller.signal.throwIfAborted();
       if (taskRef.current !== controller) return;
       buffer.finish(); setCandidate({ original, content: result.content }); onResultReady?.();

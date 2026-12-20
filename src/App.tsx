@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import './App.css';
 import './request-ui.css';
 import './agent.css';
@@ -20,12 +20,14 @@ import { SelectionNoteAction } from './components/SelectionNoteAction';
 import { readSession, writeSession } from './services/sessionState';
 import { downloadMarkdownNote, type NoteExportResult } from './utils/noteExport';
 
+import type { StudyDocument } from './types/document';
 import type { SolvedQuestion } from '../shared/quiz';
 import { useReviewClock } from './hooks/useReviewClock';
 
 const ReviewPage = lazy(() => import('./components/ReviewPage'));
 const FlashcardDialog = lazy(() => import('./components/FlashcardDialog'));
 const QuizPanel = lazy(async () => ({ default: (await import('./components/QuizPanel')).QuizPanel }));
+const LessonPanel = lazy(() => import('./features/lesson/LessonPanel'));
 const StudyPlanPage = lazy(async () => ({ default: (await import('./components/StudyPlanPage')).StudyPlanPage }));
 
 function App() {
@@ -40,10 +42,12 @@ function App() {
     saveMessage,
     importMessage,
     isReadingFile,
-    pdfFiles,
+    pdfFiles, updatePdf,
     isSaving,
     hasUnsavedChanges,
+    hasNewDocuments,
     selectDocument,
+    loadDemoDocument,
     importDocument,
     updateDocumentNote,
     deleteDocument,
@@ -57,7 +61,8 @@ function App() {
   const [referenceId, setReferenceId] = useState('');
   const [pageNumbers, setPageNumbers] = useState<Record<string, number>>({});
   const reference = documents.find(d => d.id === referenceId && d.id !== selectedId);
-  const reading = reference ?? selectedDocument;
+  const [preview, setPreview] = useState<{ doc: StudyDocument; file: File }>();
+  const reading = preview?.doc ?? reference ?? selectedDocument;
   const [sessionUnit, setSessionUnit] = useState<PlanUnit>();
   const currentUnit = sessionUnit?.documentId === selectedId && plan?.units.includes(sessionUnit)
     && !sessionUnit.completedOn ? sessionUnit : undefined;
@@ -87,7 +92,42 @@ function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
   const { now, dueCards } = useReviewClock(cards);
-  const [editor, setEditor] = useState<{ question?: SolvedQuestion }>();
+  const [editor, setEditor] = useState<{ question?: SolvedQuestion; excerpt?: { text: string; documentId: string; page?: number } }>();
+  const [demoAvailable, setDemoAvailable] = useState(() => readSession<boolean>('study-demo-mode') ?? false);
+  useEffect(() => {
+    if (!demoAvailable) return;
+    const controller = new AbortController();
+    void fetch('/api/health', { signal: controller.signal }).then(r => r.json()).then(data => {
+      if (data.demo !== true) { setDemoAvailable(false); writeSession('study-demo-mode', false); }
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [demoAvailable]);
+  const autoSavedReport = useRef('');
+  async function openOfflineDemo() {
+    try {
+      const response = await fetch('/api/health');
+      const data: unknown = await response.json();
+      if (!response.ok || typeof data !== 'object' || data === null || !('demo' in data) || data.demo !== true) {
+        window.alert('离线演示尚未启动，请先运行 npm run demo。');
+        return;
+      }
+      setDemoAvailable(true);
+      writeSession('study-demo-mode', true);
+      loadDemoDocument();
+      setActivePanel('ai');
+      setView('workspace');
+    } catch {
+      window.alert('无法连接本地服务，请先运行 npm run demo 后重试。');
+    }
+  }
+  // 报告完成即尝试落盘，保证刷新时能同时找回新资料、PDF 原件和当前报告。
+  useEffect(() => {
+    const completed = chat.records.at(-1);
+    if (!completed || completed.status !== 'completed' || !hasNewDocuments || isSaving || isReadingFile ||
+      autoSavedReport.current === completed.id) return;
+    autoSavedReport.current = completed.id;
+    void handleSaveWorkspace();
+  }, [chat.records, hasNewDocuments, isSaving, isReadingFile, handleSaveWorkspace]);
   const cardDisabled = Boolean(loadError) || isReadingFile || isSaving;
   const [view, setView] = useState<'home' | 'workspace' | 'plan' | 'cards'>(() => {
     const saved = readSession<string>('study-view');
@@ -126,9 +166,19 @@ function App() {
 
   async function handleImportDocument(file: File) {
     const pendingRequest = view === 'home' ? homeRequest : chat.draft;
-    const imported = await importDocument(file);
-
+    let previewed = false;
+    const imported = await importDocument(file, doc => {
+      previewed = true;
+      setPreview({ doc, file });
+      setIsLibraryOpen(false);
+      setView('workspace');
+    });
+    setPreview(undefined);
     if (!imported.ok) {
+      if (previewed) {
+        setView(view);
+        window.alert(imported.message);
+      }
       return imported;
     }
 
@@ -252,18 +302,15 @@ function App() {
           onClick={() => setView('cards')}>复习{dueCards > 0 && <span aria-hidden="true" className="review-count">{dueCards}</span>}</button>
       </nav>
       {editor && <Suspense fallback={<p role="status">正在打开制卡窗口…</p>}>
-        <FlashcardDialog question={editor.question} documents={documents} selectedId={selectedId}
+        <FlashcardDialog question={editor.question} excerpt={editor.excerpt} documents={documents} selectedId={selectedId}
           initialPage={pageNumbers[selectedId]} cards={cards} disabled={cardDisabled}
           hasChanges={hasUnsavedChanges} onClose={() => setEditor(undefined)} onSave={saveCards} />
       </Suspense>}
 
-      <div
-        className={
-          view !== 'workspace'
-            ? 'app-main app-main--home'
-            : 'app-main'
-        }
-      >
+      <div className={`app-main${view !== 'workspace' ? ' app-main--home' : ''}${demoAvailable ? ' app-main--demo' : ''}`}>
+        {demoAvailable && <p className="demo-mode-banner" role="status">
+          离线演示：资料研读与互动课堂使用内置内容，笔记整理、随堂测验和 AI 拟题仍需配置密钥。
+        </p>}
         {view === 'cards' && <Suspense fallback={<p role="status">正在打开复习页…</p>}>
           <ReviewPage cards={cards} now={now} documents={documents} warning={loadError || cardWarning}
             disabled={cardDisabled || !!editor} hasChanges={hasUnsavedChanges} onSave={saveCards}
@@ -299,6 +346,7 @@ function App() {
             disabled={isReadingFile || Boolean(loadError) || chat.isReplying || isOrganizing || generatingQuiz}
             message={loadError || chat.sourceError || importMessage}
             onImport={handleImportDocument}
+            onLoadDemo={() => void openOfflineDemo()}
             onOpenDocument={(id) => {
               openDocument(id);
               setIsLibraryOpen(false);
@@ -310,6 +358,9 @@ function App() {
         <header className="app-header" hidden={view !== 'workspace'}>
           <h1>AI资料研读工作台</h1>
           <p>{selectedDocument?.title ?? '请选择或导入学习资料'}</p>
+          {hasUnsavedChanges && <button type="button" className="finish-unit" disabled={isSaving || isReadingFile}
+            onClick={() => void handleSaveWorkspace()}>{isSaving ? '正在保存…' : '保存资料与笔记'}</button>}
+          {activePanel === 'ai' && saveMessage && <p role="status">{saveMessage}</p>}
           {currentUnit && <button className="finish-unit" type="button" disabled={isSaving || isReadingFile}
             onClick={finishUnit}><span>{stages[currentUnit.stage].name} · </span>完成任务 ✓</button>}
         </header>
@@ -335,13 +386,27 @@ function App() {
             onImport={handleImportDocument}
             onDelete={handleDeleteDocument}
           />
-          {view === 'workspace' && <DocumentReader document={reading} original={reading && pdfFiles.get(reading.id)}
+          {view === 'workspace' && <DocumentReader document={reading} onUpdate={loadError ? undefined : updatePdf}
+            loadingMessage={preview ? importMessage : undefined} original={preview?.file ?? (reading && pdfFiles.get(reading.id))}
             page={reading ? pageNumbers[reading.id] ?? 1 : 1}
             onPage={page => { if (reading) setPageNumbers(prev => ({ ...prev, [reading.id]: page })); }}
             onBack={reference ? () => setReferenceId('') : undefined} />}
           <RightWorkspace
             activePanel={activePanel}
             onPanelChange={setActivePanel}
+            lessonPanel={activePanel !== 'lesson' ? null : !selectedDocument ? <p>请先导入或选择一份学习资料。</p> :
+              <Suspense fallback={<p role="status">正在打开课堂…</p>}>
+                <LessonPanel key={selectedId} primaryId={selectedId} scope={chat.scope}
+                  disabled={Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz || chat.isReplying}
+                  onStart={() => setIsLibraryOpen(false)}
+                  onCitation={evidence => {
+                    if (!evidence.page || !documents.some(item => item.id === evidence.documentId)) return;
+                    setIsLibraryOpen(false);
+                    setReferenceId(evidence.documentId === selectedId ? '' : evidence.documentId);
+                    const page = evidence.page;
+                    setPageNumbers(prev => ({ ...prev, [evidence.documentId]: page }));
+                  }} />
+              </Suspense>}
             quizPanel={activePanel !== 'quiz' ? null : !quizSource ? <p>请先导入或选择一份学习资料。</p> :
               <Suspense fallback={<p role="status">正在打开测验…</p>}>
                 <QuizPanel onCard={question => setEditor({ question })} key={selectedId} quiz={quiz} source={quizSource} range={chat.ranges?.[selectedId]}
@@ -397,6 +462,7 @@ function App() {
         </div>
       </div>
       <SelectionNoteAction key={selectedId} enabled={view === 'workspace' && Boolean(selectedDocument) && !loadError && !isReadingFile}
+        onCreateCard={(text, targetId = selectedId, page) => setEditor({ excerpt: { text, documentId: targetId, page: page ?? pageNumbers[targetId] } })}
         onOpenNotes={(targetId) => { if (targetId) selectDocument(targetId); setActivePanel('notes'); }}
         onAppend={(text, targetId = selectedId) => {
           if (!documents.some(d => d.id === targetId) || loadError || isReadingFile) return { ok: false, message: '目标资料不存在或当前无法加入笔记' };

@@ -75,3 +75,31 @@
   .pdf-toolbar button { padding-inline: 4px; }
   .pdf-divider { margin-inline: 2px; }
 }
+
+.pdf-recognition {
+  flex: 0 1 auto;
+  max-height: 50%;
+  overflow-y: auto;
+  background: #fff;
+  border-bottom: 1px solid #e3e1ed;
+  color: #514b68;
+  font-size: 13px;
+}
+.pdf-recognition-bar, .pdf-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pdf-recognition-bar { padding: 6px 12px; background: #f8f7ff; }
+.pdf-recognition-bar span { margin-right: auto; }
+.pdf-reader .pdf-action { background: #6145ce; color: white; padding-inline: 12px; }
+.pdf-reader .pdf-action:enabled:hover { background: #4e32b5; color: white; }
+.pdf-review { padding: 10px 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.pdf-review p { margin: 4px 0 8px; }
+.pdf-review [role=alert], .pdf-doubt { color: #994512; }
+.pdf-review textarea, .pdf-review input { background: white; color: #39334e; font: inherit; border: 1px solid #cbc6da; border-radius: 6px; }
+.pdf-review textarea { box-sizing: border-box; width: 100%; height: clamp(82px, 15vh, 220px); resize: vertical; padding: 8px; }
+.pdf-review input { width: 52px; padding: 3px; }
+.pdf-review .pdf-options + .pdf-options { margin-top: 6px; }
+.pdf-coverage { font-size: 12px; color: #895121; margin: 4px 0; overflow-wrap: anywhere; }

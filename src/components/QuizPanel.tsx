@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { counts, mistakeKey, type Mistake, type SolvedQuestion } from '../../shared/quiz';
 import { PAGE_BREAK } from '../../shared/pdf';
-import { agentScopeError, type PageRange, type ScopedDocument } from '../utils/agentInput';
+import { coverageWarning, agentScopeError, type PageRange, type ScopedDocument } from '../utils/agentInput';
 import { pageLabel } from '../utils/planBuilder';
 import type { QuizController } from '../hooks/useQuiz';
 import './quiz.css';
@@ -89,6 +89,7 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
         </div>
         <button className="quiz-primary" type="button" disabled={!!problem || !!quiz.busy || modelBusy || disabled}
           onClick={() => { void quiz.generate(source); }}>生成测验</button>
+        {!problem && coverageWarning([source]) && <p>{coverageWarning([source])}</p>}
         {problem ? <p role="alert">{problem.replace('在“本次研读”中', '在上方').replace('展开“本次研读”', '')}</p>
           : <p>{modelBusy || quiz.busy ? '已有任务进行中，请稍后再试。' :
             '将选定范围内的文字片段发给 DeepSeek，最多调用两次。只保留有原文依据且两次答案一致的题目。'}</p>}

@@ -1,18 +1,21 @@
 import { PdfReader } from './PdfReader';
+import type { PdfUpdate } from '../utils/pdfReview';
 import type { StudyDocument } from '../types/document';
 import { MarkdownPreview } from './MarkdownPreview';
 
 type DocumentReaderProps = {
   document: StudyDocument | undefined;
   original?: Blob;
+  onUpdate?: (id: string, update: PdfUpdate) => void;
+  loadingMessage?: string;
   page: number;
   onPage: (page: number) => void;
   onBack?: () => void;
 };
 
-export function DocumentReader({ document, original, page, onPage, onBack }: DocumentReaderProps) {
+export function DocumentReader({ document, original, page, onPage, onBack, onUpdate, loadingMessage }: DocumentReaderProps) {
   if (document?.format === 'pdf') {
-    return <PdfReader key={document.id} document={document} original={original}
+    return <PdfReader key={document.id} document={document} original={original} onUpdate={onUpdate} loadingMessage={loadingMessage}
       page={page} onPage={onPage} onBack={onBack} />;
   }
   return (

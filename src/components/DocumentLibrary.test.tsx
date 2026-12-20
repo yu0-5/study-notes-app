@@ -1,15 +1,14 @@
 import { useState, type ComponentProps } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DEFAULT_PROJECT_ID } from '../data/initialProjects';
 import type { StudyDocument } from '../types/document';
 import { DocumentLibrary } from './DocumentLibrary';
 
 afterEach(cleanup);
 
 const documents: StudyDocument[] = [
-  { id: 'a', projectId: DEFAULT_PROJECT_ID, title: 'React 学习', content: 'A', format: 'text' },
-  { id: 'b', projectId: DEFAULT_PROJECT_ID, title: 'TypeScript 学习', content: 'B', format: 'text' },
+  { id: 'a', projectId: 'legacy-project', title: 'React 学习', content: 'A', format: 'text' },
+  { id: 'b', projectId: 'legacy-project', title: 'TypeScript 学习', content: 'B', format: 'text' },
 ];
 function props(): ComponentProps<typeof DocumentLibrary> {
   return {
