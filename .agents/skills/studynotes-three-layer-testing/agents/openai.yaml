@@ -1,0 +1,4 @@
+interface:
+  display_name: "StudyNotes 三层测试"
+  short_description: "分层验证单元逻辑、模拟集成与真实模型表现，报告覆盖范围和未验证项"
+  default_prompt: "使用 $studynotes-three-layer-testing 验收本次 StudyNotes 改动，按授权范围执行真实评估并分层报告。"

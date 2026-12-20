@@ -1,0 +1,4 @@
+interface:
+  display_name: "StudyNotes Git 交付"
+  short_description: "在每次项目变更后隔离工作区改动，提交、推送并核对远端分支"
+  default_prompt: "使用 $studynotes-git-delivery 检查并提交本次 StudyNotes 修改，推送到当前上游后验证提交哈希。"
