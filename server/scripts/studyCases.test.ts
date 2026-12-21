@@ -5,9 +5,9 @@ import { createCorpus, runAgent } from '../agent/runtime.js';
 import { gradeStudy, studyCases } from './studyCases.js';
 
 const cases = studyCases();
-it('评估集包含 20 个不同用例', () => {
-  expect(new Set(cases.map(c => c.id)).size).toBe(20);
-  expect(['concept','pdf','multi','missing','scope','long'].map(g => cases.filter(c => c.group === g).length)).toEqual([4,4,3,3,3,3]);
+it('评估集包含 21 个不同用例', () => {
+  expect(new Set(cases.map(c => c.id)).size).toBe(21);
+  expect(['concept','pdf','multi','missing','scope','long'].map(g => cases.filter(c => c.group === g).length)).toEqual([4,5,3,3,3,3]);
 });
 
 // Oracle fixtures verify tool execution and the scoring code, not model quality.
@@ -27,7 +27,9 @@ it.each(cases)('离线回放 $id 并确认评分器拒绝无效终态', async sa
         : [{ id: 'none', title: '范围', basis: 'supplement', markdown: '资料未提供', citations: [] }],
     };
     return { model: 'fixture', content: '', inputTokens: 20, outputTokens: 50, toolCalls: step++ === 0
-      ? calls.map((c, i) => call('read_passage', { chunkId: c.chunkId }, 'read' + i))
+      ? sample.id === 'ols-blocks'
+        ? ['get_formula','get_table'].map(name => call(name, {documentId:'d0', page:5}, name))
+        : calls.map((c, i) => call('read_passage', { chunkId: c.chunkId }, 'read' + i))
       : [call('submit_report', report, 'finish')] };
   });
   const grade = gradeStudy(sample, events, corpus);

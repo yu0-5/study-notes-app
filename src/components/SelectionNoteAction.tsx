@@ -20,7 +20,7 @@ export function SelectionNoteAction({ enabled, onAppend, onOpenNotes, onCreateCa
       const element = node instanceof Element ? node : node.parentElement;
       const source = element?.closest('[data-note-selectable]');
       const text = selected.toString().trim();
-      if (!source?.isConnected || source.closest('[hidden]') || !text || !source.contains(range.startContainer) || !source.contains(range.endContainer)) {
+      if (!source?.isConnected || source.getAttribute('data-note-selectable') === 'false' || source.closest('[hidden]') || !text || !source.contains(range.startContainer) || !source.contains(range.endContainer)) {
         setSelection(null); return;
       }
       const rect = range.getBoundingClientRect();

@@ -2,6 +2,7 @@ import { flashcardSchema, cardKey, type Flashcard } from '../../shared/cards';
 import { createQuoteChecker } from '../utils/sourceQuote';
 import { mistakeSchema, type Mistake } from '../../shared/quiz';
 import { planSchema, type StudyPlan } from '../../shared/plan';
+import { layoutSchema, validLayout } from '../../shared/blocks';
 import { pdfReviewSchema } from '../utils/pdfReview';
 import { PAGE_BREAK } from '../../shared/pdf';
 import type { StudyDocument } from '../types/document';
@@ -137,6 +138,7 @@ export function loadWorkspace(): WorkspaceLoadResult {
         content: doc.content,
         format:doc.format ?? 'text',
         ...(doc.format === 'pdf' ? {
+          pdfLayout: layoutSchema.refine(layout => validLayout(String(doc.content), 1, layout)).safeParse(doc.pdfLayout).data,
           pdfReview: pdfReviewSchema.safeParse(doc.pdfReview).data,
           pdfVerified: Array.isArray(doc.pdfVerified) ? doc.pdfVerified.filter(Number.isInteger) : undefined,
         } : {}),

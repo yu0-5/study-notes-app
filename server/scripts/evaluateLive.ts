@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
-import type { AgentPayload } from '../../shared/agent.js';
+import { AGENT_LIMITS, type AgentPayload } from '../../shared/agent.js';
 import { studyPlan } from '../../shared/studyPlan.js';
 import { createCorpus, runAgent } from '../agent/runtime.js';
 import { callAgentModel } from '../agent/modelAdapter.js';
@@ -10,7 +10,7 @@ async function main() {
   const args = process.argv.slice(2);
   const cases = studyCases();
   if (args.length === 1 && args[0] === '--list') {
-    console.table(cases.map(c => ({ id: c.id, group: c.group, maxRounds: studyPlan(c.input).rounds })));
+    console.table(cases.map(c => ({ id: c.id, group: c.group, maxRounds: c.maxRounds ?? studyPlan(c.input).rounds })));
     return;
   }
   const live = args[0] === '--live';
@@ -20,9 +20,10 @@ async function main() {
   if (!selected) throw new Error('样本不存在，用 --list 查看');
   const { input, id: caseId } = selected;
   const plan = studyPlan(input);
+  const maxRounds = selected.maxRounds ?? plan.rounds;
   if (!live) {
     console.log(JSON.stringify({ mode: 'dry-run', modelCalls: 0, caseId, goal: input.goal,
-      sources: input.documents.map(d => d.normalizedContent), maxRounds: plan.rounds,
+      sources: input.documents.map(d => d.normalizedContent), maxRounds,
       note: '仅预览。--live 每次只执行一个用例，会消耗 API 额度。' }, null, 2));
     return;
   }
@@ -35,7 +36,11 @@ async function main() {
   const corpus = createCorpus(input.documents);
   let failure: string | undefined;
   try {
-    await runAgent(input, corpus, new AbortController().signal, async event => { events.push(event); }, callAgentModel);
+    let remaining = maxRounds;
+    await runAgent(input, corpus, new AbortController().signal, async event => { events.push(event); }, (...args) => {
+      if (remaining-- <= 0) throw new Error('超出样本模型请求上限');
+      return callAgentModel(...args);
+    }, { ...AGENT_LIMITS, ...plan, rounds:maxRounds });
   } catch {
     failure = '模型调用或研读流程异常，请检查连接及模型响应';
   }

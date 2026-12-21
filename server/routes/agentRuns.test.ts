@@ -28,6 +28,30 @@ async function withServer(model: AgentModel, test: (url: string, locked: () => b
 }
 const post = (url: string, body: unknown = input, signal?: AbortSignal) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
 
+it('继续研读只重读已保留的公式，重新登记编号、计入工具预算，拒绝失效分片', async () => {
+  const source = '相邻正文不可见\n\n$$\nx_i^2\n$$\n\n后一段也不可见';
+  const document = { ...input.documents[0], normalizedContent:source, contentHash:hashDocument(source) };
+  const corpus = createCorpus([document]);
+  const block = corpus.readBlocks('a', { page: 1, kind: 'formula' }).entries[0].evidence;
+  const resume = { ...input, documents:[document], resumeChunks:[block.chunkId, block.chunkId] };
+  let restored: unknown;
+  await withServer(async messages => {
+    restored = JSON.parse(messages.find(m => m.role === 'user' && m.content.includes('"restored":'))!.content!).restored;
+    const report = {title:'平方', sections:[{id:'s',title:'公式',markdown:'平方项',basis:'source',
+      citations:[{ref:'R1.1'}]}], limitations:[]};
+    return { model:'fixture',content:'',outputTokens:20,toolCalls:[{ id:'report',type:'function',
+      function:{name:'submit_report',arguments:JSON.stringify(report)} }] };
+  }, async url => {
+    expect((await post(url, {...resume,resumeChunks:[block.chunkId+'x']})).status).toBe(400);
+    const events:AgentEvent[] = [];
+    const report = await streamAgent(resume,new AbortController().signal,e => events.push(e));
+    expect(restored).toMatchObject([[{blockType:'formula',quotes:{'R1.1':block.text}}]]);
+    expect(JSON.stringify(restored)).not.toContain('不可见');
+    expect(report.sections[0].citations[0].evidence).toEqual(block);
+    expect(events.at(-1)?.data).toMatchObject({type:'run_completed',payload:{calls:2}});
+  });
+});
+
 it('章节工具经过 HTTP/SSE 前端引用校验，最终报告携带真实原文快照', async () => {
   let round = 0;
   await withServer(async messages => {

@@ -35,7 +35,7 @@ export function createCitationCatalog() {
       }
       byEvidence.set(evidenceId, quotes);
     }
-    return { evidenceId, documentId, page, lineStart, lineEnd, code, partialCode, quotes };
+    return { evidenceId, documentId, blockId: evidence.blockId, blockType: evidence.blockType, page, lineStart, lineEnd, code, partialCode, quotes };
   }
   return {
     present,

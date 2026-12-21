@@ -48,6 +48,36 @@ const played = { type: 'played' } as const;
 const interrupt = { type: 'interrupt' } as const;
 const query = (lesson: LessonSnapshot) => '?turn=' + lesson.turn + '&cue=' + (lesson.cue?.id ?? '');
 
+it('伪造高亮必须修正，打断冻结推导，答疑结束后恢复第二段和同一条引文', async () => {
+  const model: LessonModel = {
+    ...demoLessonModel,
+    async plan(material, signal) {
+      const plan = await demoLessonModel.plan(material, signal);
+      const segment = plan.segments[1];
+      segment.board = [{ kind:'derivation', id:'steps', label:'代入', steps:[{ latex:'x=1',reason:'示例' }] },
+        { kind:'highlight', id:'source', label:'原句', quote:material.correction ? segment.citations[0].quote : '伪造原文' }];
+      return plan;
+    },
+    async reply() {
+      return { title:'回答', narration:'解释', board:[{kind:'note',id:'new',label:'补充'}], citations:[] };
+    },
+  };
+  const plan = vi.spyOn(model,'plan');
+  await withApi(async base => {
+    const second = await command(base,await begin(base),played);
+    expect(plan).toHaveBeenCalledTimes(2);
+    expect(plan.mock.calls[1][0].correction).toContain('高亮');
+    expect(second.cue?.board[0].kind).toBe('derivation');
+    const paused = await command(base,second,interrupt);
+    expect(paused.cue).toEqual(second.cue);
+    const reply = await command(base,paused,{type:'ask',text:'为什么？'});
+    expect(reply.cue?.board[0].label).toBe('补充');
+    const resumed = await command(base,reply,played);
+    expect(resumed.cue).toEqual(second.cue);
+    expect(resumed.step).toBe(1);
+  },model);
+});
+
 it('WebSocket 校验课堂回合，流式返回字幕，停止后取消识别并丢弃迟到结果', async () => {
   const signals: AbortSignal[] = [];
   await withApi(async (base, locked) => {

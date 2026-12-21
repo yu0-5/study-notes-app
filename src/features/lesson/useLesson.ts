@@ -1,3 +1,5 @@
+import { verifyEvidence } from '../../utils/verifyEvidence';
+import type { AgentRunRequest } from '../../../shared/agent';
 import { useEffect, useRef, useState } from 'react';
 import type { LessonAction, LessonCue, LessonSnapshot } from '../../../shared/lesson';
 import { createAgentInput, type ScopedDocument } from '../../utils/agentInput';
@@ -29,7 +31,9 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
   const [playback, setPlayback] = useState<'waiting' | 'playing' | 'idle'>('idle');
   const [micState, setMicState] = useState<'off' | 'opening' | 'on' | 'listening' | 'transcribing'>('off');
   const playingText = useRef('');
+  const playbackVersion = useRef(0);
 
+  const snapshot = useRef<AgentRunRequest | null>(null);
   const latest = useRef<LessonSnapshot | null>(null);
   const request = useRef<Pending | null>(null);
   const player = useRef<ReturnType<typeof createLessonPlayer> | null>(null);
@@ -53,6 +57,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
   }
 
   function silence() {
+    playbackVersion.current++;
     playingText.current = '';
     player.current?.stop();
     setPlayback('idle');
@@ -84,21 +89,24 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
       setPlayback('idle');
       return;
     }
+    const version = ++playbackVersion.current;
+    const stillPlaying = () => latest.current === current && playbackVersion.current === version && wantAudio.current;
     setPlayback('waiting');
     try {
       await player.current.play(signal => lessonAudio(current, signal), () => {
-        if (latest.current !== current) return;
+        if (!stillPlaying()) return;
         show(cue, current.turn);
         playingText.current = cue.narration;
         setPlayback('playing');
       }, () => {
-        if (latest.current !== current) return;
+        if (!stillPlaying()) return;
+        playbackVersion.current++;
         setPlayback('idle');
         playingText.current = '';
         void act({ type: 'played' });
       });
     } catch (reason) {
-      if (latest.current !== current || !wantAudio.current) return;
+      if (!stillPlaying()) return;
       wantAudio.current = false;
       setAudioEnabled(false);
       setPlayback('idle');
@@ -107,9 +115,15 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
     }
   }
 
-  function apply(next: LessonSnapshot) {
+  function apply(next: LessonSnapshot, input = snapshot.current) {
     const previous = latest.current;
     if (previous && previous.lessonId === next.lessonId && previous.revision >= next.revision) return;
+    if (!input || (input === snapshot.current && previous && previous.lessonId !== next.lessonId)) throw new Error('课堂归属异常');
+    for (const c of next.cue?.citations ?? []) {
+      verifyEvidence(input, c.evidence);
+      if (c.evidenceId !== c.evidence.evidenceId || !c.evidence.text.includes(c.quote)) throw new Error('课堂引文与原文不一致');
+    }
+    snapshot.current = input;
     latest.current = next;
     setLesson(next);
     void present(next);
@@ -156,7 +170,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
       if (request.current !== task || task.controller.signal.aborted) return false;
       setPresented([]);
       setDisplayed(null);
-      apply(next);
+      apply(next, input);
       return true;
     } catch (reason) {
       if (request.current === task && !task.controller.signal.aborted) setError(message(reason));

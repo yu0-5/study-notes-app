@@ -1,6 +1,7 @@
 import type { PdfReview } from '../utils/pdfReview.js';
 
 export type StudyDocument = {
+  pdfLayout?: import('../../shared/blocks.js').Layout;
   pdfReview?: PdfReview;
   pdfVerified?: number[];
   id: string;

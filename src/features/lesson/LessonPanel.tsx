@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { lessonNote } from './lessonNote';
+import { blockLabels, type MaterialBlock } from '../../../shared/blocks';
+import { MarkdownPreview } from '../../components/MarkdownPreview';
+import { useEffect, useRef, useState } from 'react';
 import type { Evidence } from '../../../shared/agent';
 import type { LessonCue } from '../../../shared/lesson';
 import { coverageWarning, agentScopeError, type ScopedDocument } from '../../utils/agentInput';
@@ -6,33 +9,52 @@ import { LessonBoard } from './LessonBoard';
 import { useLesson } from './useLesson';
 import './lesson.css';
 
-function Sources({ cue, onCitation }: { cue: LessonCue; onCitation: (evidence: Evidence) => void }) {
+function Sources({ cue, onCitation }: { cue: LessonCue; onCitation: (evidence: Evidence, quote?:string) => void }) {
   return cue.citations.length ? <div className="lesson-sources">
     {cue.citations.map((citation, index) => {
       const evidence = citation.evidence;
       const location = evidence.page ? '第 ' + evidence.page + ' 页' : '第 ' + evidence.lineStart + ' 行';
       return <details key={evidence.evidenceId + '-' + index}>
         <summary>原文 · {evidence.title} · {location}</summary>
-        <blockquote>{citation.quote}</blockquote>
-        {evidence.page !== undefined && <button type="button" onClick={() => onCitation(evidence)}>在阅读器打开第 {evidence.page} 页</button>}
+        <blockquote>{evidence.blockType === 'formula' && !citation.quote.includes('$')
+          ? <MarkdownPreview content={'$$\n' + citation.quote + '\n$$'} />
+          : <MarkdownPreview content={citation.quote} />}</blockquote>
+        {evidence.page !== undefined && <button type="button" onClick={() => onCitation(evidence, citation.quote)}>在阅读器打开第 {evidence.page} 页</button>}
       </details>;
     })}
   </div> : null;
 }
 
-export default function LessonPanel({ primaryId, scope, disabled, onCitation, onStart }: {
+export default function LessonPanel({ primaryId, scope, disabled, onCitation, onStart, focus, onBusy, onRelease, onNote }: {
   primaryId: string;
   scope: ScopedDocument[];
   disabled: boolean;
-  onCitation: (evidence: Evidence) => void;
+  onCitation: (evidence: Evidence, quote?:string) => void;
+  focus?: MaterialBlock;
+  onBusy: (busy:boolean)=>void;
+  onRelease: ()=>void;
+  onNote: (text:string)=>boolean;
   onStart: () => void;
 }) {
   const controller = useLesson(primaryId, scope);
   const { lesson, displayed, presented, busy, error, playback, micState, utterance, partial, audioEnabled } = controller;
-  const [goal, setGoal] = useState('');
+  const [goal, setGoal] = useState(focus ? '讲解选中的' + blockLabels[focus.type] + '，' +
+    (focus.type === 'formula' ? '逐步推导并解释每一步的理由。' : '说明其中的对应关系。') : '');
+  const [saved, setSaved] = useState<string[]>([]);
+  const [noteFailure,setNoteFailure] = useState(false);
+  const followed = useRef<LessonCue | null>(null);
   const [draft, setDraft] = useState('');
   const scopeError = agentScopeError(scope);
   const open = lesson && lesson.phase !== 'completed' && lesson.phase !== 'stopped';
+  const occupied = !!open || busy === 'start';
+  useEffect(()=>{ onBusy(occupied); return ()=>onBusy(false); },[occupied,onBusy]);
+  useEffect(()=>{
+    if (!displayed || followed.current === displayed) return;
+    followed.current = displayed;
+    const highlight = displayed.board.find(item => item.kind === 'highlight');
+    const first = displayed.citations.find(c => highlight && c.quote.includes(highlight.quote)) ?? displayed.citations[0];
+    if (first?.evidence.page) onCitation(first.evidence, highlight?.quote ?? first.quote);
+  },[displayed,onCitation]);
   const recentBoard = displayed?.board.length ? displayed.board : presented.findLast(item => item.cue.kind === 'main' && item.cue.board.length)?.cue.board;
   const speechReady = Boolean(lesson?.cue && displayed?.id === lesson.cue.id && playback === 'idle' && !audioEnabled);
   const question = lesson?.question;
@@ -48,6 +70,9 @@ export default function LessonPanel({ primaryId, scope, disabled, onCitation, on
       onStart();
       void controller.begin(goal);
     }}>
+      {focus && <div><strong>{scope[0]?.firstPage ? '第 ' + focus.page + ' 页' : ''}选中的{blockLabels[focus.type]}</strong>
+        <MarkdownPreview content={focus.type === 'formula' && !focus.text.startsWith('$')
+          ? '$$\n' + focus.text + '\n$$' : focus.text} /><button type="button" onClick={onRelease} disabled={occupied}>恢复研读范围</button></div>}
       <label htmlFor="lesson-goal">你想弄懂哪个知识点？</label>
       <textarea id="lesson-goal" required maxLength={4000} rows={3} value={goal} onChange={event => setGoal(event.target.value)}
         placeholder="例如：确认、计量和传递分别指什么？" />
@@ -62,7 +87,7 @@ export default function LessonPanel({ primaryId, scope, disabled, onCitation, on
       </div>
     </form>}
     {lesson && <header className="lesson-header">
-      <h2>{lesson.title}</h2>
+      <h2><MarkdownPreview inline content={lesson.title} /></h2>
       <p role="status">{lesson.phase === 'completed'
         ? lesson.outcome === 'understood' ? '理解检查通过' : lesson.outcome === 'skipped' ? '课堂已结束，已跳过理解检查' : '课堂已结束，建议回看补讲'
         : lesson.phase === 'stopped' ? '课堂已停止'
@@ -73,19 +98,27 @@ export default function LessonPanel({ primaryId, scope, disabled, onCitation, on
                 : lesson.phase === 'checking' ? '轮到你回答'
                   : lesson.phase === 'explaining' ? '答疑与反馈' : '第 ' + (lesson.step + 1) + ' / ' + lesson.total + ' 段'}</p>
       {lesson.limitations.length > 0 && <details className="lesson-limitations">
-        <summary>资料与课堂说明</summary><ul>{lesson.limitations.map((item, index) => <li key={index}>{item}</li>)}</ul>
+        <summary>资料与课堂说明</summary><ul>{lesson.limitations.map((item, index) => <li key={index}><MarkdownPreview inline content={item} /></li>)}</ul>
       </details>}
     </header>}
     {recentBoard && <LessonBoard items={recentBoard} />}
     {displayed && <article className="lesson-cue" aria-label="当前讲解">
-      <h3>{displayed.title}</h3>
-      <p>{displayed.narration}</p>
+      <h3><MarkdownPreview inline content={displayed.title} /></h3>
+      <p><MarkdownPreview inline content={displayed.narration} /></p>
+      {lesson && displayed.kind !== 'question' && <button type="button" className="material-button"
+        disabled={saved.includes(lesson.lessonId+displayed.id)}
+        onClick={()=>{
+          const ok = onNote(lessonNote(displayed));
+          setNoteFailure(!ok);
+          if(ok) setSaved(prev=>[...prev,lesson.lessonId+displayed.id]);
+        }}>{saved.includes(lesson.lessonId+displayed.id) ? '已加入笔记' : '将本段和板书加入笔记'}</button>}
+      {noteFailure && <p role="alert">未能加入笔记，请检查笔记长度。</p>}
       <Sources cue={displayed} onCitation={onCitation} />
     </article>}
     {presented.length > 1 && <details className="lesson-history">
       <summary>回看本堂内容</summary>
       {presented.filter(item => item.cue.id !== displayed?.id).map(({ cue }) => <article key={cue.id}>
-        <h3>{cue.title}</h3><p>{cue.narration}</p>
+        <h3><MarkdownPreview inline content={cue.title} /></h3><p><MarkdownPreview inline content={cue.narration} /></p>
         {cue.board.length > 0 && <LessonBoard items={cue.board} />}
         <Sources cue={cue} onCitation={onCitation} />
       </article>)}
@@ -115,7 +148,7 @@ export default function LessonPanel({ primaryId, scope, disabled, onCitation, on
         <button type="button" className="lesson-primary" disabled={Boolean(busy)} onClick={() => void controller.act({ type: 'played' })}>
           {lesson.cue?.kind === 'main' ? '本段已读完' : '反馈已读完'}
         </button>}
-      {question && (displayed?.kind !== 'question' || displayed.narration !== question) && <p className="lesson-question">{question}</p>}
+      {question && (displayed?.kind !== 'question' || displayed.narration !== question) && <p className="lesson-question"><MarkdownPreview inline content={question} /></p>}
       {partial && <p className="lesson-utterance"><strong>实时转写</strong> {partial}</p>}
       {utterance && <p className="lesson-utterance"><strong>你的发言</strong> {utterance}</p>}
       <form onSubmit={event => {

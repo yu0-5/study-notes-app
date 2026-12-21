@@ -1,0 +1,38 @@
+.markdown-preview { min-width:0; max-width:100%; overflow-x:auto; overflow-wrap:anywhere; }
+.markdown-preview .katex-display { margin:.6em 0; overflow:auto hidden; padding:.35em .2em; }
+.markdown-preview .katex { font-size:1.08em; white-space:normal; }
+.markdown-preview .katex-display .katex { white-space:nowrap; }
+.markdown-preview table { border-collapse:collapse; min-width:100%; font-size:.94em; }
+.markdown-preview th, .markdown-preview td { border:1px solid #dcdbe8; padding:7px 10px; min-width:4em; text-align:left; }
+.markdown-preview th { background:#f0edfc; color:#484063; }
+.markdown-preview td p,.markdown-preview th p { margin:0; }
+.material-list { white-space:normal; }
+.material-block { padding:5px 8px; margin:5px 0; border-radius:8px; }
+.material-block:has(.material-actions) { border:1px solid #e4e1f1; padding:10px 14px; }
+.material-plain,.material-block pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.material-hit { background:#fff1b5; box-shadow:inset 3px 0 #e7b431; }
+.material-block[data-teachable] :is(.katex, table) { cursor:pointer; }
+.material-actions { display:flex; gap:10px; align-items:baseline; flex-wrap:wrap; font-size:13px; color:#665f80; }
+.material-actions details { min-width:0; }
+.material-actions summary { cursor:pointer; }
+.material-button,.pdf-review-block button,.pdf-toolbar .crop-button { color:#553e98; border:1px solid #d7cef6; background:#f4f1ff; cursor:pointer; border-radius:7px; padding:4px 9px; font-size:13px; }
+.material-button:hover,.pdf-toolbar .crop-button[aria-pressed=true] { background:#e7e0ff; }
+.lesson-panel, .lesson-panel :is(header, article, section, form, ol, li, details, div) { min-width:0; overflow-wrap:anywhere; }
+.lesson-panel, .lesson-board, .lesson-start, .lesson-cue, .lesson-header { grid-template-columns:minmax(0,1fr); }
+span.markdown-preview { display:inline-block; vertical-align:middle; }
+.markdown-preview .katex-error { white-space:pre-wrap; }
+.lesson-board section { min-width:0; padding:6px; }
+.lesson-board ol { padding-left:22px; }
+.lesson-board li { padding-bottom:6px; }
+.lesson-board mark { background:#ffea9d; color:#43361c; }
+.lesson-board blockquote { margin:8px; }
+.pdf-sheet { position:relative; }
+.pdf-sheet .source-box { position:absolute; background:rgb(255 213 47 / 38%); outline:1px solid #d6a425; pointer-events:none; mix-blend-mode:multiply; }
+.pdf-crop { position:absolute; inset:0; touch-action:none; cursor:crosshair; }
+.pdf-crop span { position:absolute; border:2px solid #7850db; background:#7353dc22; }
+.pdf-review-block { padding:8px; margin:5px 0; border:1px solid #e3dfef; border-radius:8px; }
+.pdf-review-block select { padding:3px; max-width:56%; }
+.pdf-review-block textarea { height:80px; margin-top:6px; }
+.pdf-review-block button { margin-left:6px; }
+.pdf-review-block .markdown-preview { font-size:14px; }
+.pdf-toolbar { flex-wrap:wrap; }

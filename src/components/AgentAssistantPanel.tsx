@@ -27,7 +27,7 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
   document: StudyDocument | undefined; documents: StudyDocument[]; agent: LearningAgent;
   disabled: boolean; active: boolean; onImport: DocumentImporter;
   onRunStart: () => void;
-  onPdfCitation: (id: string, page: number) => void;
+  onPdfCitation: (id: string, page: number, evidence: Evidence, quote: string) => void;
 }) {
   const [opened, setOpened] = useState<{ sourceId: string; recordId: string; sectionId: string; index: number; evidence: Evidence } | null>(null);
   const citation = opened?.sourceId === document?.id ? opened?.evidence : null;
@@ -83,16 +83,16 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
           <SavedPassages record={record} />
           {record === agent.records.at(-1) && agent.canContinue && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { onRunStart(); void agent.continueLast(); }}>继续研读</button>}
           {record.report && (record.status === 'completed' || record.status === 'budget_exhausted') && <div className="agent-report" data-answer-start>
-            <h2>{record.report.title}</h2>
+            <h2><MarkdownPreview inline content={record.report.title} /></h2>
             {record.report.sections.map(section => <section key={section.id}>
-              <div data-note-selectable data-note-target={record.primaryDocumentId}><h3>{section.title}{section.basis === 'supplement' && <span className="agent-badge">AI 补充</span>}</h3><MarkdownPreview content={section.markdown} /></div>
+              <div data-note-selectable data-note-target={record.primaryDocumentId}><h3><MarkdownPreview inline content={section.title} />{section.basis === 'supplement' && <span className="agent-badge">AI 补充</span>}</h3><MarkdownPreview content={section.markdown} /></div>
               {section.citations.length > 0 && <div className="agent-citations">{section.citations.map((c, i) => {
                 const isOpen = Boolean(citation && opened?.recordId === record.id && opened?.sectionId === section.id && opened?.index === i);
                 return <button type="button" key={`${c.evidenceId}:${i}`} aria-expanded={isOpen} aria-controls={isOpen ? citationId : undefined} onClick={event => {
                   preserveReadingPosition();
                   citationTriggerRef.current = event.currentTarget;
                   if (!isOpen && c.evidence.page && documents.some(d => d.id === c.evidence.documentId)) {
-                    onPdfCitation(c.evidence.documentId, c.evidence.page);
+                    onPdfCitation(c.evidence.documentId, c.evidence.page, c.evidence, c.quote);
                   }
                   setOpened(isOpen ? null : { sourceId: document?.id ?? '', recordId: record.id, sectionId: section.id, index: i, evidence: c.evidence });
                 }}>
@@ -101,7 +101,13 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
               {citation && opened?.recordId === record.id && opened.sectionId === section.id && <section id={citationId} className="agent-citation-view" aria-label="引用原文">
                 <div><strong>{citation.title} · 第 {citation.page ? citation.page + ' 页' : citation.lineStart + '—' + citation.lineEnd + ' 行'}</strong><button type="button" onClick={closeCitation} aria-label="关闭引用">×</button></div>
                 {!documents.some(d => d.id === citation.documentId) && <p>来源资料已删除，以下为任务时的原文。</p>}
-                <pre data-note-selectable data-note-target={record.primaryDocumentId}>{citation.text}</pre>
+                {citation.blockType === 'formula' || citation.blockType === 'table'
+                  ? <section data-note-selectable data-note-target={record.primaryDocumentId}>
+                    <MarkdownPreview content={citation.blockType === 'formula' && !citation.text.startsWith('$')
+                      ? '$$\n' + citation.text + '\n$$' : citation.text} />
+                    <details><summary>核对源码</summary><pre>{citation.text}</pre></details>
+                  </section>
+                  : <pre data-note-selectable data-note-target={record.primaryDocumentId}>{citation.text}</pre>}
                 <button type="button" className="agent-citation-collapse" onClick={closeCitation}>收起原文</button>
               </section>}
             </section>)}

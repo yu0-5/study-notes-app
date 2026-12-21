@@ -5,6 +5,13 @@ const text = (max: number) => z.string().trim().min(1).max(max);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/);
 const point = z.number().finite().min(8).max(92);
 export const boardItem = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('formula'), id, label: text(80), latex: text(700) }).strict(),
+  z.object({ kind: z.literal('derivation'), id, label: text(80),
+    steps: z.array(z.object({ latex: text(700), reason: text(150) }).strict()).min(1).max(5) }).strict(),
+  z.object({ kind: z.literal('table'), id, label: text(80),
+    headers: z.array(text(80)).min(2).max(6), rows: z.array(z.array(text(180)).min(2).max(6)).min(1).max(8)
+  }).strict().refine(item => item.rows.every(row => row.length === item.headers.length), '表格列数不一致'),
+  z.object({ kind: z.literal('highlight'), id, label: text(80), quote: text(300) }).strict(),
   z.object({ kind: z.literal('note'), id, label: text(160) }).strict(),
   z.object({ kind: z.literal('relations'), id, label: text(80),
     nodes: z.array(z.object({ id, label: text(40), x: point, y: point }).strict()).min(2).max(6),
@@ -23,8 +30,8 @@ const question = z.object({ prompt: text(220), criterion: text(400) }).strict();
 export const planSchema = z.object({
   title: text(100),
   segments: z.array(speech.extend({ citations: z.array(citationInput).min(1).max(3) })).min(3).max(5)
-    .refine(segments => segments.some(segment => segment.board.some(item => item.kind === 'note'))
-      && segments.some(segment => segment.board.some(item => item.kind === 'relations')), '课堂需要要点和关系图'),
+    .refine(segments => segments.every(segment => segment.board.length > 0)
+      && segments.some(segment => segment.board.some(item => item.kind !== 'note')), '每段都要有板书，全课至少一种图、公式、推导、表格或原文标注'),
   check: question,
   limitations: z.array(text(240)).max(4),
 }).strict();
@@ -43,7 +50,8 @@ const cueSchema = speech.extend({
   id,
   kind: z.enum(['main', 'reply', 'question', 'feedback']),
   citations: z.array(citationInput.extend({ evidence: evidenceSchema })).max(3),
-});
+}).refine(cue => cue.board.every(item => item.kind !== 'highlight' ||
+  cue.citations.some(c => c.quote.includes(item.quote))), '高亮必须来自本段引文');
 export type LessonCue = z.infer<typeof cueSchema>;
 
 export const lessonSnapshotSchema = z.object({

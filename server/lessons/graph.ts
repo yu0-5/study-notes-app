@@ -1,4 +1,5 @@
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
+import { ToolError } from '../agent/corpus.js';
 import { planSchema, replySchema, gradeSchema, type LessonAction, type LessonCue, type LessonReply,
   type LessonSnapshot, type Plan } from '../../shared/lesson.js';
 import type { Evidence } from '../../shared/agent.js';
@@ -41,13 +42,19 @@ const state = Annotation.Root({
 
 export function collectEvidence(corpus: Corpus, goal: string, primaryDocumentId: string) {
   const matches = corpus.search(Array.from(goal).slice(0, 240).join(''), undefined, 4);
+  const doc = corpus.documents.find(d => d.id === primaryDocumentId);
+  const focus = doc?.focusBlock;
+  const pinned = focus ? corpus.readBlocks(primaryDocumentId, { blockId: focus }).entries.map(e => e.evidence) : [];
+  const linked = focus ? corpus.blocks.filter(b => b.documentId === primaryDocumentId && b.type === 'annotation' &&
+    b.target !== undefined && 'p' + b.page + '-' + b.target === focus).slice(0,2)
+      .flatMap(b => corpus.readBlocks(primaryDocumentId, { page: b.page, blockId: b.id }).entries.map(e => e.evidence)) : [];
   const chunks = matches.length ? matches.map(match => match.chunkId)
     : corpus.outline(primaryDocumentId).items.filter(item => item.chunkCount > 0).slice(0, 3)
       .flatMap(item => corpus.section(item.sectionId, 0).passages.slice(0, 1).map(passage => passage.chunkId));
-  const evidence = Array.from(new Map(chunks.flatMap(id => corpus.passage(id, 0))
+  const evidence = Array.from(new Map(pinned.concat(linked, chunks.flatMap(id => corpus.passage(id, 0)))
     .map(passage => [passage.evidenceId, passage])).values()).slice(0, 4);
   if (!evidence.length) throw new Error('所选范围没有可用于课堂的原文，请调整资料或页码');
-  return { evidence, weakMatch: matches.length === 0 };
+  return { evidence, weakMatch: matches.length === 0 && !pinned.length };
 }
 
 // A PDF may encode a common Han character as a single Kangxi radical. Recover
@@ -63,6 +70,11 @@ function makeCue(corpus: Corpus, id: string, kind: LessonCue['kind'], input: Les
     }
     return resolveCitation(corpus, citation);
   });
+  for (const item of input.board) {
+    if (item.kind === 'highlight' && !citations.some(c => c.quote.includes(item.quote))) {
+      throw new ToolError('INVALID_CITATION','高亮必须逐字取自本段 citations 引句');
+    }
+  }
   return { ...input, id, kind, citations };
 }
 

@@ -18,7 +18,11 @@ export function planExecution(input: AgentRunRequest, corpus: Corpus) {
     }) : [{ label: profile.kind === 'lookup' ? '定位问题指定的原句' : '查找概念和上下文', items: chunks }];
   const plan: StudyPlan = { ...profile, tasks: [...groups.map(g => g.label),
     profile.kind === 'compare' ? '对照各资料并核对引用' : '整理回答并核对引用'] };
-  const completed = () => groups.flatMap((g, i) => g.items.some(c => corpus.read.has(c.chunkId)) ? [i] : []);
+  function completed() {
+    const evidence = [...corpus.read.values()];
+    return groups.flatMap((g, i) => g.items.some(c => evidence.some(e =>
+      e.documentId === c.documentId && e.start < c.end && e.end > c.start)) ? [i] : []);
+  }
   function pending() {
     const done = completed();
     return groups.flatMap((g, i) => done.includes(i) ? [] : [{ task: g.label, documentId: g.items[0]?.documentId,
@@ -62,5 +66,10 @@ export function preservedPassages(corpus: Corpus, partial?: StudyReport) {
   const perDocument = new Map<string, typeof reads[number]>();
   for (const entry of reads) if (!perDocument.has(entry.documentId)) perDocument.set(entry.documentId, entry);
   const cited = partial?.sections.flatMap(s => s.citations.map(c => c.evidence)) ?? [];
-  return [...new Set([...cited, ...perDocument.values(), ...reads])].slice(0, 5);
+  const selected = new Map<string, typeof reads[number]>();
+  for (const e of [...cited, ...perDocument.values(), ...reads]) {
+    selected.set(e.chunkId, e);
+    if (selected.size >= 5) break;
+  }
+  return [...selected.values()];
 }

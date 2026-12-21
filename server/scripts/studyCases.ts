@@ -7,7 +7,7 @@ import { citationCase, scoreCitationCase } from './citationEval.js';
 
 type Target = { fact: string; doc: number; page?: number };
 type Case = { id: string; group: 'concept' | 'pdf' | 'multi' | 'missing' | 'scope' | 'long';
-  input: AgentRunRequest; targets: Target[]; exclude: string[] };
+  input: AgentRunRequest; maxRounds?: number; targets: Target[]; exclude: string[] };
 
 function sample(group: Case['group'], id: string, goal: string, texts: string[], targets: Target[], exclude: string[] = []): Case {
   const documents = texts.map((normalizedContent, i) => {
@@ -49,6 +49,10 @@ export function studyCases(): Case[] {
       (i === position ? '归档密封条编号为 FM-39。' : '记录例行检查和日常维护。'.repeat(30))).join('\n');
     result.push(sample('long', 'long-' + key, '定位归档密封条编号，简短回答并附原文。', [text], [{ fact: 'FM-39', doc: 0 }]));
   }
+  result.push({ ...sample('pdf','ols-blocks',
+    '仅查找第 5 页 OLS 公式和符号表。分别读取公式和表格，给出保留原写法的估计式及 X 的含义，分别引用两块原文。',
+    ['OLS 课堂练习\f$$\n\\hat{\\beta}=(X^T X)^{-1}X^T y\n$$\n\n|符号|含义|\n|---|---|\n|X|设计矩阵|\n|y|因变量向量|'],
+    [{ fact:'^{-1}',doc:0,page:5 },{ fact:'设计矩阵',doc:0,page:5 }]), maxRounds:3 });
   return result;
 }
 
@@ -57,7 +61,7 @@ export function gradeStudy(c: Case, events: AgentPayload[], corpus: Corpus) {
   const metrics = stats?.type === 'run_metrics' ? stats.payload : null;
   const plan = studyPlan(c.input);
   const final = events.at(-1);
-  const budget = Boolean(metrics && final?.type === 'run_completed' && metrics.rounds.length <= plan.rounds &&
+  const budget = Boolean(metrics && final?.type === 'run_completed' && metrics.rounds.length <= (c.maxRounds ?? plan.rounds) &&
     final.payload.calls <= plan.calls && (metrics.outputTokens ?? 0) <= plan.outputTokens && metrics.durationMs <= plan.totalMs);
   if (c.id === 'pdf-citation-v1') {
     const result = scoreCitationCase(events, corpus);
@@ -69,6 +73,8 @@ export function gradeStudy(c: Case, events: AgentPayload[], corpus: Corpus) {
   const answer = sections.map(s => s.markdown).join('\n');
   const quotes = sections.flatMap(s => s.citations);
   const checks = {
+    ...(c.id === 'ols-blocks' ? { structured: (['formula','table'] as const).every((type, i) =>
+      quotes.some(q => q.evidence.blockType === type && q.evidence.page === 5 && q.quote.includes(c.targets[i].fact))) } : {}),
     completed: Boolean(report && final?.type === 'run_completed'),
     answered: c.group === 'missing' ? Boolean(report?.limitations.length && /没有|缺|未|无法|不足/.test(report.limitations.join('')))
       : c.targets.every(t => answer.includes(t.fact)),

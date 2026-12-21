@@ -1,19 +1,21 @@
+import { regionSchema, type Region } from '../../shared/blocks';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { imageByteLimit, transcriptionSchema, reviewText } from '../../shared/vision';
 import type { PdfReview } from '../utils/pdfReview';
 
 export class RecognitionUnavailable extends Error {}
 
-export async function renderPageImage(pdf: PDFDocumentProxy, n: number, signal: AbortSignal) {
+export async function renderPageImage(pdf: PDFDocumentProxy, n: number, signal: AbortSignal, region?: Region) {
   const page = await pdf.getPage(n);
   signal.throwIfAborted();
   const base = page.getViewport({ scale: 1 });
   const scale = Math.min(2400 / Math.max(base.width, base.height), Math.sqrt(4_000_000 / (base.width * base.height)));
   const view = page.getViewport({ scale });
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.ceil(view.width));
-  canvas.height = Math.max(1, Math.ceil(view.height));
-  const task = page.render({ canvas, viewport: view, background: '#ffffff' });
+  const [x,y,r,b] = region ? regionSchema.parse(region) : [0,0,1,1];
+  canvas.width = Math.max(1, Math.floor(view.width * (r-x)));
+  canvas.height = Math.max(1, Math.floor(view.height * (b-y)));
+  const task = page.render({ canvas, viewport: view, transform: [1,0,0,1,-view.width*x,-view.height*y], background: '#ffffff' });
   const cancel = () => task.cancel();
   signal.addEventListener('abort', cancel, { once: true });
   try {
@@ -29,8 +31,8 @@ export async function renderPageImage(pdf: PDFDocumentProxy, n: number, signal: 
   }
 }
 
-export async function recognizePage(pdf: PDFDocumentProxy, n: number, signal: AbortSignal): Promise<PdfReview[number]> {
-  const image = await renderPageImage(pdf, n, signal);
+export async function recognizePage(pdf: PDFDocumentProxy, n: number, signal: AbortSignal, region?: Region): Promise<PdfReview[number]> {
+  const image = await renderPageImage(pdf, n, signal, region);
   signal.throwIfAborted();
   const response = await fetch('/api/pdf/recognize', { method: 'POST', body: image, signal });
   const data = await response.json().catch(() => null);
@@ -42,5 +44,16 @@ export async function recognizePage(pdf: PDFDocumentProxy, n: number, signal: Ab
   const parsed = transcriptionSchema.safeParse(data);
   if (!parsed.success) throw new Error('识别结果异常，请重试');
   if (!parsed.data.blocks.length) throw new Error('未识别到文字，请检查原页或手动录入');
-  return { text: reviewText(parsed.data), uncertain: parsed.data.uncertain };
+  if (region) {
+    const [x,y,r,b] = region;
+    for (const block of parsed.data.blocks) {
+      const [a,c,d,e] = block.region ?? [0,0,1,1];
+      block.region = [x+a*(r-x), y+c*(b-y), x+d*(r-x), y+e*(b-y)];
+    }
+  }
+  for (const [i, block] of parsed.data.blocks.entries()) {
+    if (block.type !== 'annotation' || block.target === i || !parsed.data.blocks[block.target ?? -1]) delete block.target;
+    block.text = block.text.replace(/\r\n?/g, '\n');
+  }
+  return { blocks: parsed.data.blocks, text: reviewText(parsed.data), uncertain: parsed.data.uncertain };
 }

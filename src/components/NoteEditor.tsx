@@ -13,6 +13,7 @@ type NoteEditorProps = {
   saveMessage: string;
   onNoteChange: (content: string) => void;
   onSave: () => void;
+  onSource?: (params: URLSearchParams) => void;
   exportDisabledReason: string;
   onExport: () => NoteExportResult;
   organizeDisabled?: boolean;
@@ -35,6 +36,7 @@ export function NoteEditor({
   saveMessage,
   onNoteChange,
   onSave,
+  onSource,
   exportDisabledReason,
   onExport,
   organizeDisabled = false,
@@ -97,7 +99,13 @@ export function NoteEditor({
             <p>已输入 {note.length} 个字符</p> 
             </div>
             {controls}
-            <div className="note-reading-page" hidden={!isNotesPage} aria-label="笔记正文">
+            <div className="note-reading-page" hidden={!isNotesPage} aria-label="笔记正文" onClick={event => {
+              const href = (event.target as Element).closest('a')?.getAttribute('href');
+              if (onSource && href?.startsWith('#study-pdf?')) {
+                event.preventDefault();
+                onSource(new URLSearchParams(href.slice('#study-pdf?'.length)));
+              }
+            }}>
               {hasResult ? result : <MarkdownPreview content={note || '暂无笔记'} />}
             </div>
               </>}

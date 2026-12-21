@@ -1,3 +1,4 @@
+import { blockType, layoutSchema, validLayout, pageBlocks } from './blocks.js';
 import { PAGE_BREAK, PDF_MAX_PAGES } from './pdf.js';
 import { planSchema, progressSchema, metricsSchema } from './studyPlan.js';
 import { z } from 'zod';
@@ -10,11 +11,20 @@ export const pointCount = (text: string) => Array.from(text).length;
 const text = (max: number) => z.string().refine(s => s.trim().length > 0, '内容不能为空')
   .refine(s => pointCount(s) <= max, `内容不能超过 ${max} 个字符`);
 export const snapshotSchema = z.object({ id: text(200), title: text(500), format: z.enum(['text', 'markdown', 'pdf']),
+  layout: layoutSchema.optional(), focusBlock: z.string().regex(/^p[0-9]+-[0-9]+$/).optional(),
   firstPage: z.number().int().min(1).max(PDF_MAX_PAGES).optional(),
   normalizedContent: text(AGENT_LIMITS.source), contentHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
   .refine(d => d.format === 'pdf'
     ? d.firstPage !== undefined && d.firstPage + d.normalizedContent.split(PAGE_BREAK).length - 1 <= PDF_MAX_PAGES
     : d.firstPage === undefined, 'PDF 页码范围无效')
+  .refine(d => !d.layout || (d.format === 'pdf' && validLayout(d.normalizedContent, d.firstPage!, d.layout)), '内容块范围或批注关联无效')
+  .refine(d => {
+    if (!d.focusBlock) return true;
+    const page = Number(d.focusBlock.split('-')[0].slice(1));
+    const source = d.format === 'pdf' ? d.normalizedContent.split(PAGE_BREAK)[page - d.firstPage!]
+      : page === 1 ? d.normalizedContent : undefined;
+    return source !== undefined && pageBlocks(source, page, d.layout?.[page]).some(b => b.id === d.focusBlock);
+  }, '指定内容块不存在')
   .refine(d => d.normalizedContent === normalizeDocument(d.normalizedContent), '原文换行尚未规范化');
 export const agentRequestSchema = z.object({ requestId: z.uuid(), taskType: z.literal('study_materials'),
   goal: text(AGENT_LIMITS.goal), primaryDocumentId: text(200),
@@ -29,10 +39,15 @@ export type DocumentSnapshot = z.infer<typeof snapshotSchema>;
 export type AgentRunRequest = z.infer<typeof agentRequestSchema>;
 
 export const evidenceSchema = z.object({ evidenceId: text(220), documentId: text(200), title: text(500),
+  blockType: blockType.optional(), blockId: text(80).optional(),
+  pageOffset: z.number().int().nonnegative().optional(),
   page: z.number().int().min(1).max(PDF_MAX_PAGES).optional(),
   contentHash: z.string().regex(/^[a-f0-9]{64}$/), chunkId: text(220), start: z.number().int().nonnegative(),
   end: z.number().int().positive(), lineStart: z.number().int().positive(), lineEnd: z.number().int().positive(),
-  text: text(1200) }).strict().refine(e => e.end - e.start === e.text.length && e.lineEnd >= e.lineStart);
+  text: text(1200) }).strict().refine(e => e.end - e.start === e.text.length && e.lineEnd >= e.lineStart)
+  .refine(e => (e.pageOffset === undefined || (e.page !== undefined && e.pageOffset <= e.start))
+    && (e.blockId === undefined ? e.blockType === undefined
+      : !!e.blockType && /^p[1-9]\d*-\d+$/.test(e.blockId) && e.blockId.startsWith('p' + (e.page ?? 1) + '-')));
 export type Evidence = z.infer<typeof evidenceSchema>;
 export const citationInput = z.object({ evidenceId: text(220), quote: text(300) }).strict();
 export function reportSchemaFor<C extends z.ZodType>(citation: C) {

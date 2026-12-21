@@ -1,3 +1,4 @@
+import { MarkdownPreview } from '../../components/MarkdownPreview';
 import { useEffect, useRef } from 'react';
 import type { BoardItem } from '../../../shared/lesson';
 
@@ -34,11 +35,11 @@ function Relations({ item }: { item: Extract<BoardItem, { kind: 'relations' }> }
   }, [item]);
 
   return <figure className="lesson-relations">
-    <figcaption>{item.label}</figcaption>
+    <figcaption><MarkdownPreview inline content={item.label} /></figcaption>
     <div className="lesson-diagram">
       <canvas aria-hidden="true" ref={canvas} width={width} height={height} />
       {item.nodes.map(node => <span className="lesson-graph-node" key={node.id} style={{ left: node.x + '%', top: node.y + '%' }}>
-        {node.label}
+        <MarkdownPreview inline content={node.label} />
       </span>)}
     </div>
     <ul className="sr-only" aria-label="图中关系">{item.edges.map(({ from, to }, index) => <li key={from + '-' + to + '-' + index}>
@@ -47,10 +48,27 @@ function Relations({ item }: { item: Extract<BoardItem, { kind: 'relations' }> }
   </figure>;
 }
 
+function Equation({ latex }: { latex: string }) {
+  return <MarkdownPreview content={'$$\n' + latex.replace(/^\$+|\$+$/g, '') + '\n$$'} />;
+}
+
+function BoardContent({ item }: { item: BoardItem }) {
+  switch (item.kind) {
+    case 'note': return <p className="lesson-board-note"><MarkdownPreview inline content={item.label} /></p>;
+    case 'relations': return <Relations item={item} />;
+    case 'formula': return <section><strong><MarkdownPreview inline content={item.label} /></strong><Equation latex={item.latex} /></section>;
+    case 'derivation': return <section><strong><MarkdownPreview inline content={item.label} /></strong><ol>
+      {item.steps.map((s, i) => <li key={i}><Equation latex={s.latex} /><MarkdownPreview inline content={s.reason} /></li>)}</ol></section>;
+    case 'highlight': return <section><strong><MarkdownPreview inline content={item.label} /></strong><blockquote><mark><MarkdownPreview inline content={item.quote} /></mark></blockquote></section>;
+    case 'table': return <div className="markdown-preview"><table><caption><MarkdownPreview inline content={item.label} /></caption>
+      <thead><tr>{item.headers.map((v,i) => <th key={i}><MarkdownPreview content={v} /></th>)}</tr></thead>
+      <tbody>{item.rows.map((row,i) => <tr key={i}>{row.map((v,j) => <td key={j}><MarkdownPreview content={v} /></td>)}</tr>)}</tbody>
+    </table></div>;
+  }
+}
+
 export function LessonBoard({ items }: { items: BoardItem[] }) {
   return <section className="lesson-board" aria-label="课堂板书">
-    {items.map(item => item.kind === 'note'
-      ? <p className="lesson-board-note" key={item.id}>{item.label}</p>
-      : <Relations key={item.id} item={item} />)}
+    {items.map(item => <BoardContent key={item.id} item={item} />)}
   </section>;
 }

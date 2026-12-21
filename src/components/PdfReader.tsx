@@ -3,6 +3,9 @@ import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs
 import { PAGE_BREAK } from '../../shared/pdf';
 import type { PdfUpdate } from '../utils/pdfReview';
 import type { StudyDocument } from '../types/document';
+import { pageBlocks, type Region } from '../../shared/blocks';
+import { MaterialBlocks, type Mark, type StudyActions } from './MaterialBlocks';
+import { PdfOverlay } from './PdfOverlay';
 import { PdfRecognition } from './PdfRecognition';
 import { readPdf } from '../services/pdfStorage';
 
@@ -11,12 +14,14 @@ type Props = {
   original?: Blob;
   onUpdate?: (id: string, update: PdfUpdate) => void;
   loadingMessage?: string;
+  actions?: StudyActions;
+  mark?: Mark;
   page: number;
   onPage: (page: number) => void;
   onBack?: () => void;
 };
 
-function PdfCanvas({ pdf, page, zoom }: { pdf: PDFDocumentProxy; page: number; zoom: number }) {
+function PdfCanvas({ pdf, page, zoom, children }: { children: React.ReactNode; pdf: PDFDocumentProxy; page: number; zoom: number }) {
   const host = useRef<HTMLDivElement>(null);
   const [message, setMessage] = useState('正在绘制页面…');
   useEffect(() => {
@@ -62,11 +67,11 @@ function PdfCanvas({ pdf, page, zoom }: { pdf: PDFDocumentProxy; page: number; z
   }, [pdf, page]);
   return <>
     {message && <p className="pdf-status" role="status">{message}</p>}
-    <div className="pdf-sheet" ref={host} style={{ width: zoom + '%' }} />
+    <div className="pdf-sheet" style={{ width: zoom + '%' }}><div ref={host} />{children}</div>
   </>;
 }
 
-export function PdfReader({ document: doc, original, page, onPage, onBack, onUpdate, loadingMessage }: Props) {
+export function PdfReader({ document: doc, original, actions, mark, page, onPage, onBack, onUpdate, loadingMessage }: Props) {
   const pages = useMemo(() => doc.content.split(PAGE_BREAK), [doc.content]);
   const [pdf, setPdf] = useState<PDFDocumentProxy>();
   const [failed, setFailed] = useState(false);
@@ -95,7 +100,12 @@ export function PdfReader({ document: doc, original, page, onPage, onBack, onUpd
   }, [doc.id, original, pages.length]);
 
   const textMode = asText || failed;
-  const current = pages[page - 1];
+  const current = pages[page - 1] ?? '';
+  const [crop, setCrop] = useState<number>();
+  const [region, setRegion] = useState<{page:number; area:Region}>();
+  const blocks = useMemo(() => pageBlocks(current,page,doc.pdfLayout?.[page]),[current,page,doc.pdfLayout]);
+  const box = mark && blocks.find(b => b.region && b.start <= mark.offset && b.end > mark.offset)?.region;
+  const selected = region?.page === page ? region.area : undefined;
   return <main className="workspace-column pdf-reader" aria-label="PDF 阅读器">
     <div className="pdf-heading">
       {onBack && <button type="button" onClick={onBack}>← 返回主资料</button>}
@@ -120,6 +130,8 @@ export function PdfReader({ document: doc, original, page, onPage, onBack, onUpd
       <span>/ {pages.length}</span>
       <button type="button" aria-label="下一页" disabled={page >= pages.length} onClick={() => onPage(page + 1)}>›</button>
       {!textMode && <>
+        {onUpdate && pdf && !doc.pdfReview?.[page] && <button type="button" className="crop-button" aria-pressed={crop === page}
+          onClick={()=>{setRegion(undefined);setCrop(crop===page ? undefined : page);}}>{crop === page ? '拖动框选 · 取消' : '框选识别'}</button>}
         <span className="pdf-divider" />
         <button type="button" aria-label="缩小" disabled={zoom <= 75} onClick={() => setZoom(zoom - 25)}>−</button>
         <button type="button" title="适应宽度" onClick={() => setZoom(100)}>{zoom}%</button>
@@ -128,13 +140,16 @@ export function PdfReader({ document: doc, original, page, onPage, onBack, onUpd
     </div>
     {loadingMessage ? <p className="pdf-status" role="status">{loadingMessage}</p>
       : onUpdate && <PdfRecognition doc={doc} pages={pages} page={page} pdf={pdf} onPage={onPage}
-        onUpdate={onUpdate} onConfirmed={() => setAsText(true)} />}
+        region={selected} clearRegion={()=>setRegion(undefined)} onUpdate={onUpdate} onConfirmed={() => setAsText(true)} />}
     {failed && <p className="pdf-status" role="alert">原件读取失败，已切换到保存的文字。请重新导入以查看原版。</p>}
     <div key={page + '-' + textMode} className="pdf-scroll" tabIndex={0} aria-label={'第 ' + page + ' 页内容'}>
       {textMode && !current && <p className="pdf-status">可在原版核对后添加本页文字。</p>}
       {textMode
-        ? <div className="pdf-text" data-note-selectable data-note-page={page}>{current}</div>
-        : pdf ? <PdfCanvas pdf={pdf} page={page} zoom={zoom} /> : <p role="status">正在打开 PDF…</p>}
+        ? <div className="pdf-text" data-note-selectable data-note-page={page}><MaterialBlocks blocks={blocks} actions={actions} mark={mark} /></div>
+        : pdf ? <PdfCanvas pdf={pdf} page={page} zoom={zoom}>
+          <PdfOverlay pdf={pdf} mark={mark} content={current} region={selected ?? box} crop={crop === page}
+            onCrop={area=>{setCrop(undefined);setRegion({page,area});}} />
+        </PdfCanvas> : <p role="status">正在打开 PDF…</p>}
     </div>
   </main>;
 }

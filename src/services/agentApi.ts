@@ -1,14 +1,11 @@
 import { studyPlan } from '../../shared/studyPlan.js';
-import { pageAt } from '../../shared/pdf.js';
+import { verifyEvidence } from '../utils/verifyEvidence.js';
 import { agentEventSchema, type Evidence, type AgentEvent, type AgentRunRequest, type StudyReport } from '../../shared/agent.js';
 import { createSseParser } from '../../shared/sse.js';
 
 export async function streamAgent(input: AgentRunRequest, signal: AbortSignal, onEvent: (event: AgentEvent) => void): Promise<StudyReport> {
   function verify(e: Evidence) {
-    const doc = input.documents.find(d => d.id === e.documentId);
-    const expectedPage = doc?.format === 'pdf' ? pageAt(doc.normalizedContent, doc.firstPage!, e.start, e.end) : undefined;
-    if (!doc || e.page !== expectedPage || doc.contentHash !== e.contentHash ||
-      doc.normalizedContent.slice(e.start, e.end) !== e.text) throw new Error('引用与本次原文不一致');
+    verifyEvidence(input, e);
   }
   const combined = AbortSignal.any([signal, AbortSignal.timeout(studyPlan(input).totalMs + 10000)]);
   const response = await fetch('/api/agent/runs/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: combined });

@@ -11,6 +11,38 @@ vi.mock('./lessonMedia', () => ({
   startLessonMic: vi.fn(), createLessonPlayer: vi.fn(), isPlaybackEcho: () => false,
 }));
 
+it('等待打断确认时，迟到的音频开始和结束回调不能更新板书或推进课堂', async () => {
+  const first: LessonSnapshot = {
+    lessonId:crypto.randomUUID(), title:'OLS', phase:'presenting', step:0, total:3, turn:1, revision:1,
+    voice:'demo', limitations:[], question:null, outcome:null, latestAnswer:null, lastPlayedId:null,
+    cue:{id:'one',kind:'main',title:'原式',narration:'开始',citations:[],board:[{kind:'note',id:'a',label:'原式'}]},
+  };
+  const second: LessonSnapshot = {...first, step:1, revision:2,
+    cue:{id:'two',kind:'main',title:'推导',narration:'求导',citations:[],board:[{kind:'note',id:'b',label:'推导'}]}};
+  vi.mocked(startLesson).mockResolvedValue(first);
+  let resolve!: (value: LessonSnapshot) => void;
+  const pending = new Promise<LessonSnapshot>(done => { resolve = done; });
+  vi.mocked(lessonAction).mockImplementation(async (_,action) => action.type === 'interrupt' ? pending : second);
+  const play = vi.fn<ReturnType<typeof createLessonPlayer>['play']>().mockResolvedValue(undefined);
+  vi.mocked(createLessonPlayer).mockReturnValue({
+    context:{resume:async()=>{}} as AudioContext, close:vi.fn(),stop:vi.fn(),play,
+  });
+  const { result, unmount } = renderHook(() => useLesson('ols',[]));
+  await act(async () => { await result.current.begin('目标'); });
+  await act(async () => { await result.current.toggleAudio(); });
+  await act(async () => { await result.current.act({type:'played'}); });
+  const [,start,end] = play.mock.calls[1];
+  await act(async () => { void result.current.act({type:'interrupt'}); });
+  act(() => { start(); end(); });
+  expect(result.current.displayed).toEqual(first.cue);
+  expect(result.current.playback).toBe('idle');
+  expect(lessonAction).toHaveBeenCalledTimes(2);
+  await act(async () => { resolve({...second,phase:'listening',revision:3,turn:2}); });
+  act(() => { start(); end(); });
+  expect(result.current.displayed).toEqual(first.cue);
+  unmount();
+});
+
 it('连续开口取消前次转写，字幕不触发答疑，停课后忽略迟到的最终结果', async () => {
   const lesson: LessonSnapshot = {
     lessonId: crypto.randomUUID(), phase: 'presenting', title: '缓存', step: 1, total: 3, turn: 1, revision: 1,

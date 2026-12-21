@@ -15,7 +15,7 @@ export function createAgentRouter({ acquire, model }: { acquire: () => (() => vo
     try { corpus = createCorpus(parsed.data.documents); } catch (error) {
       res.status(400).json({ message: error instanceof Error ? error.message : '资料版本校验失败' }); return;
     }
-    if (parsed.data.resumeChunks?.some(id => !corpus.chunks.some(c => c.chunkId === id))) {
+    if (parsed.data.resumeChunks?.some(id => !corpus.hasPassage(id))) {
       res.status(400).json({ message: '上次片段已失效，请重新研读' }); return;
     }
     const release = acquire();

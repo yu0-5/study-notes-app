@@ -3,14 +3,16 @@ import { PAGE_BREAK, versionText } from '../../shared/pdf.js';
 import type { StudyDocument } from '../types/document.js';
 
 export type PageRange = { from: number; to: number };
-export type ScopedDocument = StudyDocument & { firstPage?: number; pageCount?: number };
+export type ScopedDocument = StudyDocument & { focusBlock?: string; firstPage?: number; pageCount?: number };
 
 export function scopePdf(doc: StudyDocument, range?: PageRange): ScopedDocument {
   if (doc.format !== 'pdf') return doc;
   const pages = doc.content.split(PAGE_BREAK);
   const { from, to } = range ?? { from: 1, to: pages.length };
   const valid = Number.isInteger(from) && Number.isInteger(to) && from >= 1 && from <= to && to <= pages.length;
-  return { id: doc.id, title: doc.title, format: doc.format, pageCount: pages.length, firstPage: valid ? from : 0,
+  const pdfLayout = doc.pdfLayout && Object.fromEntries(Object.entries(doc.pdfLayout)
+    .filter(([n]) => valid && Number(n) >= from && Number(n) <= to));
+  return { id: doc.id, title: doc.title, format: doc.format, pdfLayout, pageCount: pages.length, firstPage: valid ? from : 0,
     content: valid ? pages.slice(from - 1, to).join(PAGE_BREAK) : '' };
 }
 
@@ -54,7 +56,7 @@ export async function createAgentInput(primaryDocumentId: string, documents: Sco
       const firstPage = d.format === 'pdf' ? d.firstPage ?? 1 : undefined;
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(versionText(normalizedContent, firstPage)));
       const contentHash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-      return { id: d.id, title: d.title, format: d.format, normalizedContent, contentHash, ...(firstPage ? { firstPage } : {}) };
+      return { ...(d.focusBlock ? { focusBlock: d.focusBlock } : {}), ...(d.pdfLayout ? { layout: d.pdfLayout } : {}), id: d.id, title: d.title, format: d.format, normalizedContent, contentHash, ...(firstPage ? { firstPage } : {}) };
     })) });
   if (new TextEncoder().encode(JSON.stringify(input)).byteLength > AGENT_LIMITS.bodyBytes) throw new Error('请求超过 512 KiB，请减少本次资料');
   return input;
