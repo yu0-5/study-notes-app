@@ -1,6 +1,6 @@
-import { DOCUMENT_ACCEPT } from '../utils/textFile';
+import { DOCUMENT_ACCEPT } from '../services/documentImport';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { LEARNING_REQUEST_LIMIT } from '../../shared/generation';
+import { AGENT_LIMITS } from '../../shared/agent';
 import type { DocumentImporter } from '../types/document';
 
 const suggestions = [
@@ -66,7 +66,7 @@ export function LearningRequestComposer({
     return () => { mountedRef.current = false; };
   }, []);
   const count = Array.from(value.trim()).length;
-  const tooLong = count > LEARNING_REQUEST_LIMIT;
+  const tooLong = count > AGENT_LIMITS.goal;
   const controlsDisabled = disabled || isImporting;
   const canSubmit = !controlsDisabled && !inputDisabled && !submitDisabled && count > 0 && !tooLong;
 
@@ -137,8 +137,8 @@ export function LearningRequestComposer({
           onClick={() => onChange(value.includes(prompt) ? value : value.trim() ? `${value.trim()}\n${prompt}` : prompt)}>{label}</button>)}
       </div>}
       {(tooLong || count > 0) && <p id={`${id}-hint`} className="request-hint">
-        {tooLong && `学习诉求不能超过 ${LEARNING_REQUEST_LIMIT} 个字符`}
-        {count > 0 && <span className={tooLong ? 'request-count request-count--error' : 'request-count'}>{count} / {LEARNING_REQUEST_LIMIT}</span>}
+        {tooLong && `学习诉求不能超过 ${AGENT_LIMITS.goal} 个字符`}
+        {count > 0 && <span className={tooLong ? 'request-count request-count--error' : 'request-count'}>{count} / {AGENT_LIMITS.goal}</span>}
       </p>}
       {isImporting && <p className="request-import-feedback" role="status">正在读取文件，请稍候…</p>}
       {importError && <p className="request-import-feedback input-error" role="alert">{importError}</p>}

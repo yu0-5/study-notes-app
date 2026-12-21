@@ -4,6 +4,8 @@ React / TypeScript / Express 的本地资料学习项目，现已加入受限工
 
 这是参考 AskSia 公开学习流程的独立实现，不声称复现其私有架构。正常模式使用真实 DeepSeek API，失败明确报错；`npm run demo` 提供明确标识的离线 Agent 演示，不伪装成真实模型回答。
 
+[代码结构与功能入口](#代码结构) / [本地启动](#本地启动) / [离线验收清单](docs/acceptance.md)
+
 ## 功能与流程
 
 - 浏览器内导入严格 UTF-8 TXT / Markdown，单文件不超过 1 MiB，拒绝空文件、异常编码与 NUL 内容。导入时不上传原文件。
@@ -191,50 +193,51 @@ npm.cmd run demo
 
 ## 代码结构
 
+打开 [App.tsx](src/App.tsx) 看页面如何组合，再按下方的功能表追踪一次操作。浏览器负责阅读、编辑和本地存档，Express 负责受控的模型调用，前后端通过 `shared/` 中的数据结构和校验规则协作。
+
 ```text
-shared/blocks.ts                    统一内容块、UTF-16 偏移与布局检查
-src/components/PdfOverlay.tsx       文字层与扫描区域定位、拖动框选
-src/components/RichMarkdown.tsx     按需加载数学公式和表格
-src/features/lesson/lessonNote.ts    讲解、板书和出处链接转为 Markdown
-src/utils/verifyEvidence.ts         研读与课堂客户端的原文和内容块复核
-shared/agent.ts                     输入、事件、引用与报告 Zod 契约
-shared/sse.ts                       共用 UTF-8 / SSE 分帧
-server/agent/documentIndex.ts        ATX 标题层级、代码围栏与原文片段索引
-server/agent/corpus.ts               快照版本、分段与确定性检索
-server/agent/tools.ts                白名单工具、参数及引用检查
-server/agent/modelAdapter.ts         模型工具调用流解析
-server/agent/runtime.ts              LangGraph.js 研读图、取消、预算与工具结果回传
-server/routes/agentRuns.ts           Agent SSE 路由、任务锁与连接清理
-src/hooks/useAgentRun.ts             主资料归档、任务身份、停止与重试
-src/services/agentApi.ts             事件归属、顺序、引用与终结校验
-src/components/AgentAssistantPanel.tsx 多资料选择、执行步骤、报告与引用查看
-src/services/workspaceLock.ts       PDF 写入、版本复核与最终提交的跨标签互斥
-src/hooks/useWorkspace.ts            导入、笔记、删除、保存与未保存状态
-shared/quiz.ts                       测验契约、判分与错题去重
-server/routes/quizzes.ts             试卷生命周期、请求取消和交卷
-server/services/quiz.ts              片段选择、模型出题和独立复核
-src/hooks/useQuiz.ts                 按资料隔离试卷与作答
-src/components/QuizPanel.tsx         测验、交卷和错题复习
-shared/plan.ts                       本地学习计划数据契约与任务定义
-src/utils/planBuilder.ts             可用时段计算、PDF 分组及剩余任务重排
-src/components/StudyPlanPage.tsx      计划预览、今日任务与进度管理
-src/components/PdfReader.tsx         PDF 单页渲染、缩放、文字视图与跳页
-src/services/pdfDocument.ts          PDF.js 按需加载和文本提取
-src/services/pdfStorage.ts           IndexedDB 原件读写与清理
-shared/pdf.ts                        PDF 分页、版本绑定和引用页码校验
-src/components/NoteOrganization.tsx  整理候选、过期保护与条件撤销
-src/services/noteOrganizationApi.ts  笔记整理 SSE 请求与协议校验
-src/components/ReviewPage.tsx        闪卡复习队列、评分与回看原文
-src/components/FlashcardDialog.tsx    闪卡创建与 AI 建议
-src/hooks/useReviewClock.ts          到期闪卡计时
-src/utils/review.ts                  FSRS 调度与复习队列
-shared/cards.ts                      闪卡与复习调度数据契约
-server/routes/cards.ts               闪卡 AI 建议接口
-server/agent/demoModel.ts            免密钥演示模型（仅 DEMO_MODE）
-scripts/dev-all.mjs                  一条命令同时启动前后端
+study-notes-app/
+├── src/                         React 应用
+│   ├── main.tsx → App.tsx       挂载、页面切换、跨模块协调
+│   ├── components/              资料库、阅读器、学习面板、计划和复习
+│   ├── features/lesson/         互动课堂的界面、播放、录音和请求
+│   ├── hooks/                   工作区、导航、研读、测验等状态逻辑
+│   ├── services/                文件读取、浏览器存储、HTTP 和事件流
+│   ├── utils/                   证据核对、计划、笔记导出和复习算法
+│   ├── styles/                  基础样式、布局和各功能样式
+│   ├── data/ 与 types/          离线示例和前端资料类型
+│   └── test/                    跨组件应用测试与共用测试数据
+├── server/                      Express 服务
+│   ├── index.ts → routes/       注册接口，绑定请求和服务
+│   ├── agent/                   研读图、文档索引、取证工具和预算
+│   ├── lessons/                 课堂流程、模型输出校验和会话
+│   ├── models/ 与 voice/        模型装配、视觉识别和语音适配
+│   ├── services/                模型客户端、笔记整理和出题
+│   ├── middleware/ 与 validators/ 请求体与输入校验
+│   └── scripts/                 检索评估、解析器和模型评估入口
+├── shared/                      资料块、引用、课堂、测验和 SSE 协议
+├── scripts/                     本地启动、演示与浏览器验收
+├── public/ 与 examples/         图标、录音处理器和示例资料
+└── docs/                        验收清单与多模态验证记录
 ```
 
-主学习入口是 POST /api/agent/runs/stream，笔记整理是 POST /api/notes/organize/stream。旧聊天与 generation 接口及无调用方的前端链路已移除；正常页面不提供模拟模式或引擎下拉框。
+### 按功能找代码
+
+| 要改的行为 | 从哪里开始 | 往下追踪 |
+| --- | --- | --- |
+| 导入、搜索、删除 | [DocumentLibrary](src/components/DocumentLibrary.tsx) | [useWorkspace](src/hooks/useWorkspace.ts) 调用 [documentImport](src/services/documentImport.ts)，按需加载 PDF.js |
+| 查看笔记或报告的出处 | [useWorkspaceNavigation](src/hooks/useWorkspaceNavigation.ts) | [PdfReader](src/components/PdfReader.tsx) 渲染页面，[PdfOverlay](src/components/PdfOverlay.tsx) 标出区域 |
+| 切换右侧四个面板 | [StudyPanels](src/components/StudyPanels.tsx) | [RightWorkspace](src/components/RightWorkspace.tsx) 负责页签、键盘和焦点 |
+| 发起研读、停止或重试 | [useAgentRun](src/hooks/useAgentRun.ts) → [agentApi](src/services/agentApi.ts) | [agentRuns](server/routes/agentRuns.ts) → [runtime](server/agent/runtime.ts) → [tools](server/agent/tools.ts)，事件经 [SSE 解析器](shared/sse.ts) 返回 |
+| 打断、答疑、续讲 | [useLesson](src/features/lesson/useLesson.ts) → [lessonApi](src/features/lesson/lessonApi.ts) | [课堂会话](server/lessons/service.ts) 校验动作，[课堂图](server/lessons/graph.ts) 推进教学阶段 |
+| 保存资料与笔记 | [useWorkspace](src/hooks/useWorkspace.ts) → [workspaceCommit](src/services/workspaceCommit.ts) | [pdfStorage](src/services/pdfStorage.ts) 存原件，[workspaceStorage](src/services/workspaceStorage.ts) 存工作区清单 |
+| 测验、计划与闪卡 | [useQuiz](src/hooks/useQuiz.ts)、[StudyPlanPage](src/components/StudyPlanPage.tsx)、[ReviewPage](src/components/ReviewPage.tsx) | [判分](shared/quiz.ts)、[计划生成](src/utils/planBuilder.ts)、[FSRS 调度](src/utils/review.ts) |
+
+### 修改前留意三处边界
+
+1. 主资料决定任务和笔记的归属。打开另一份 PDF 的出处只切换左侧阅读器。摘录可以明确指定目标资料。
+2. 同一标签页刷新可恢复研读报告。持久存档以工作区修订号为准，写入 PDF 原件后要再次检查版本，清单提交成功后才清理旧原件。
+3. 组件或服务自己的测试放在实现旁边，跨组件流程放在 [src/test](src/test)。改动数据格式时同步检查 [共享协议](shared)、旧存档兼容和 [回归清单](docs/acceptance.md)。
 
 ## 验证
 

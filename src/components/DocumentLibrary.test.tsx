@@ -57,3 +57,34 @@ it('资料更新后刷新搜索结果，收起再打开保留受控搜索词', (
   expect(screen.getByRole('button', { name: 'React 进阶' })).toBeDefined();
   expect(screen.getByText('显示 2 份资料')).toBeDefined();
 });
+
+it('直接按顺序展示资料，不再显示固定项目分组，当前项只有一个', () => {
+  const input = { ...props(), selectedId: 'b' };
+  const third = { ...documents[0], id: 'c', title: 'React 进阶' };
+  const view = render(<DocumentLibrary {...input} documents={[...documents, third]} />);
+  expect(screen.queryByText('默认项目')).toBeNull();
+  expect(screen.getAllByRole('button', { name: /^(React|TypeScript) (学习|进阶)$/ }).map(button => button.textContent))
+    .toEqual(['React 学习', 'TypeScript 学习', 'React 进阶']);
+  expect(screen.getByRole('button', { name: 'TypeScript 学习', current: true })).toBeDefined();
+  expect(view.container.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
+});
+
+it('带旧 projectId 的资料仍可选择和删除', () => {
+  const input = props();
+  const orphan = { ...documents[0], id: 'orphan', projectId: 'removed-project', title: '旧项目资料' };
+  render(<DocumentLibrary {...input} documents={[...documents, orphan]} />);
+  fireEvent.click(screen.getByRole('button', { name: '旧项目资料' }));
+  fireEvent.click(screen.getByRole('button', { name: '删除资料：旧项目资料' }));
+  expect(input.onSelect).toHaveBeenCalledWith('orphan');
+  expect(input.onDelete).toHaveBeenCalledWith('orphan');
+});
+
+it('禁用导入和删除时不触发操作，仍可选择资料', () => {
+  const input = props();
+  render(<DocumentLibrary {...input} disabled />);
+  expect((screen.getByLabelText('导入学习资料') as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '删除资料：React 学习' }));
+  expect(input.onDelete).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'React 学习' }));
+  expect(input.onSelect).toHaveBeenCalledWith('a');
+});

@@ -8,7 +8,6 @@ import { MarkdownPreview } from './MarkdownPreview';
 import { AssistantWelcome } from './AssistantWelcome';
 import { LearningRequestComposer } from './LearningRequestComposer';
 import { useChatScroll } from '../hooks/useChatScroll';
-import type { ChatMessage } from '../types/chat';
 
 function RunSteps({ record }: { record: AgentRecord }) {
   const steps = record.events.flatMap(e => {
@@ -36,9 +35,7 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
   const [expandedFor, setExpandedFor] = useState<Record<string, boolean>>({});
   const expanded = expandedFor[document?.id ?? ''] ?? false;
   const scopeRef = useRef<HTMLDetailsElement>(null);
-  // 复用按资料保存阅读意图的几何逻辑，不把 Agent 协议塞进聊天消息类型。
-  const signals: ChatMessage[] = agent.records.map(r => ({ id: r.id, role: 'assistant', content: '', mode: 'ai', status: r.status === 'completed' ? 'completed' : 'waiting' }));
-  const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend, preserveReadingPosition } = useChatScroll(document?.id ?? '', signals, active, expanded ? 0 : Math.max(0, agent.records.length - 10), true);
+  const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend, preserveReadingPosition } = useChatScroll(document?.id ?? '', agent.records, active, expanded ? 0 : Math.max(0, agent.records.length - 10), true);
   const visible = expanded ? agent.records : agent.records.slice(-10);
   const singlePdf = agent.scope.length === 1 && agent.scope[0].format === 'pdf' ? agent.scope[0] : undefined;
   const range = singlePdf && agent.ranges?.[singlePdf.id];

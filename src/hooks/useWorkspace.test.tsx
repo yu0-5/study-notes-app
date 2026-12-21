@@ -1,5 +1,7 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { pageBlocks } from '../../shared/blocks';
+import { useWorkspaceNavigation } from './useWorkspaceNavigation';
 import { useWorkspace } from './useWorkspace';
 import { updatePdfs } from '../services/pdfStorage';
 
@@ -209,4 +211,60 @@ it('PDF 异步写入与另一标签页保存处于同一互斥边界，不用旧
   } finally {
     Reflect.deleteProperty(navigator, 'locks');
   }
+});
+
+it('查看其他 PDF 的笔记出处时保留主资料，原文有变时只跳页不高亮', () => {
+  localStorage.setItem('study-workspace-v1', JSON.stringify({
+    documents: [
+      { id: 'a', title: '当前资料', content: '主资料', format: 'text' },
+      { id: 'b', title: '引用资料', content: '目录\f第二页内容', format: 'pdf' },
+    ],
+    notes: { a: '原笔记' },
+  }));
+  const { result } = renderHook(() => {
+    const workspace = useWorkspace();
+    const nav = useWorkspaceNavigation(workspace.documents, workspace.selectedId);
+    return { workspace, nav };
+  });
+  const block = pageBlocks('主资料', 1)[0];
+  act(() => { result.current.nav.teach(block); });
+  const params = new URLSearchParams({ documentId: 'b', page: '2', offset: '1', quote: '二页' });
+  act(() => { result.current.nav.openSource(params); });
+  expect(result.current.nav.reference?.id).toBe('b');
+  expect(result.current.nav.focus).toEqual({ id: 'b', page: 2, offset: 1, length: 2 });
+  act(() => { result.current.workspace.appendNote('课堂摘录'); });
+  expect(result.current.workspace.selectedId).toBe('a');
+  expect(result.current.workspace.notesById).toEqual({ a: '原笔记\n\n课堂摘录' });
+  params.set('quote', '已经修改');
+  act(() => { result.current.nav.openSource(params); });
+  expect(result.current.nav.pageNumbers.b).toBe(2);
+  expect(result.current.nav.focus).toBeUndefined();
+  act(() => { result.current.nav.clearReference(); });
+  expect(result.current.nav.reference).toBeUndefined();
+  expect(result.current.nav.chosen).toBe(block);
+  act(() => { result.current.nav.resetReader(); });
+  expect(result.current.nav.chosen).toBeUndefined();
+});
+
+it('追加笔记按 Unicode 码点检查上限，超限保留已有正文', () => {
+  const { result } = renderHook(useWorkspace);
+  const full = '📖'.repeat(20_000);
+  act(() => { expect(result.current.appendNote(full).ok).toBe(true); });
+  act(() => { expect(result.current.appendNote('超限').ok).toBe(false); });
+  expect(result.current.note).toBe(full);
+});
+
+it('清理旧 PDF 失败时保留新清单并提示缓存问题', async () => {
+  const update = vi.mocked(updatePdfs).mockReset().mockResolvedValueOnce(undefined);
+  const { result } = renderHook(useWorkspace);
+  const file = new File(['%PDF-1.7'], '待删除.pdf');
+  Object.defineProperty(file, 'arrayBuffer', { value: async () => new ArrayBuffer(8) });
+  await act(async () => { await result.current.importDocument(file); });
+  await act(async () => { expect(await result.current.saveNotes()).toBe(true); });
+  act(() => { result.current.deleteDocument(result.current.selectedId); });
+  update.mockRejectedValueOnce(new Error('清理中断'));
+  await act(async () => { expect(await result.current.saveNotes()).toBe(true); });
+  expect(result.current.saveMessage).toContain('旧 PDF 缓存清理失败');
+  expect(result.current.hasUnsavedChanges).toBe(false);
+  expect(JSON.parse(localStorage.getItem('study-workspace-v1')!).documents).toHaveLength(1);
 });

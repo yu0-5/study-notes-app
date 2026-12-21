@@ -1,12 +1,12 @@
 /// <reference types="node" />
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import App from './App';
-import { streamAgent } from './services/agentApi';
-import { finishAgent } from './test/agentFixture';
+import App from '../App';
+import { streamAgent } from '../services/agentApi';
+import { finishAgent } from './agentFixture';
 import { webcrypto } from 'node:crypto';
 
-vi.mock('./services/agentApi', () => ({ streamAgent: vi.fn() }));
+vi.mock('../services/agentApi', () => ({ streamAgent: vi.fn() }));
 const source = '# 学习资料\n' + '原文内容。'.repeat(3700);
 const request = '请从零解释文件里的知识，结合生活例子并给出场景题答案。';
 

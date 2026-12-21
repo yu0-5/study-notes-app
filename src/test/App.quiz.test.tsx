@@ -2,9 +2,9 @@
 import { webcrypto } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import App from './App';
-import { loadWorkspace } from './services/workspaceStorage';
-import { type QuizRequest } from '../shared/quiz';
+import App from '../App';
+import { loadWorkspace } from '../services/workspaceStorage';
+import { type QuizRequest } from '../../shared/quiz';
 
 const storage = 'study-workspace-v1';
 const docs = ['网络', '操作系统'].map((title, i) => ({ id: 'd' + i, title, content: '可靠传输', format: 'text' }));

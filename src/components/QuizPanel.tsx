@@ -4,7 +4,7 @@ import { PAGE_BREAK } from '../../shared/pdf';
 import { coverageWarning, agentScopeError, type PageRange, type ScopedDocument } from '../utils/agentInput';
 import { pageLabel } from '../utils/planBuilder';
 import type { QuizController } from '../hooks/useQuiz';
-import './quiz.css';
+import '../styles/quiz.css';
 
 import { Options, Explanation, Review } from './QuizQuestion';
 

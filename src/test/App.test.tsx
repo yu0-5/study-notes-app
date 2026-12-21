@@ -1,11 +1,11 @@
 /// <reference types="node" />
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import App from './App';
-import { streamAgent } from './services/agentApi';
-import { finishAgent } from './test/agentFixture';
+import App from '../App';
+import { streamAgent } from '../services/agentApi';
+import { finishAgent } from './agentFixture';
 import { webcrypto } from 'node:crypto';
-vi.mock('./services/agentApi', () => ({ streamAgent: vi.fn() }));
+vi.mock('../services/agentApi', () => ({ streamAgent: vi.fn() }));
 
 // 测试真实的 Hook、组件与模拟服务；禁止任何意外的网络/模型请求。
 beforeEach(() => {

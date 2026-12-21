@@ -3,18 +3,17 @@ import { mistakeKey, recordMistakes, type Choice, type SolvedQuestion } from '..
 import type { StudyPlan } from '../../shared/plan';
 import { removePlanSource } from '../utils/planBuilder';
 import { updatePdfPage, type PdfUpdate } from '../utils/pdfReview';
-import { updatePdfs } from '../services/pdfStorage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DocumentImportResult, StudyDocument } from '../types/document';
 import { demoDocuments } from '../data/demoDocuments';
 import {
   loadWorkspace,
-  saveWorkspace,
+  WORKSPACE_STORAGE_KEY,
   workspaceChangedSince,
 } from '../services/workspaceStorage';
 import { readSession, writeSession } from '../services/sessionState';
-import { withWorkspaceWriteLock } from '../services/workspaceLock';
-import { validateTextFile } from '../utils/textFile';
+import { commitWorkspace } from '../services/workspaceCommit';
+import { readDocument, validateTextFile } from '../services/documentImport';
 
 export const WORKSPACE_CONFLICT_MESSAGE =
   '另一个标签页已保存更新，当前修改未写入。仍可预览和导出当前草稿；请先保留修改，再刷新页面合并。';
@@ -30,7 +29,6 @@ function serializeNotes(notes: Record<string, string>): string {
 }
 
 export function useWorkspace() {
-  // 1. 初始化：读取本地数据，建立唯一的数据来源。
   const [loadResult] = useState(loadWorkspace);
   // 记录本标签页读取时的修订号；保存前比较，避免旧快照覆盖其他标签页的新内容。
   const revision = useRef(loadResult.revision);
@@ -79,7 +77,7 @@ export function useWorkspace() {
   // 其他标签页保存成功时会触发 storage 事件；只提示，不自动覆盖本页未保存的修改。
   useEffect(() => {
     function handleStorage(event: StorageEvent) {
-      if (event.storageArea === localStorage && event.key === 'study-workspace-v1' &&
+      if (event.storageArea === localStorage && event.key === WORKSPACE_STORAGE_KEY &&
         workspaceChangedSince(revision.current)) {
         setConflict(true);
       }
@@ -98,11 +96,10 @@ export function useWorkspace() {
     const savedIds = new Set(saved.map(d => d.id));
     return documents.some(d => !savedIds.has(d.id));
   }, [documents, savedSnapshot.documentSnapshot]);
-  // 与已保存快照比较；冲突时 loadError 只负责阻止保存，不能把未保存标记一并吞掉。
+  // 冲突只阻止保存，不清空本页的未保存标记。
   const hasUnsavedChanges = !loadResult.error &&
     (mistakesDirty || hasUnsavedDocuments || noteSnapshot !== savedSnapshot.noteSnapshot);
 
-  // 3. 对外提供有明确含义的操作。
   function selectDocument(id: string) {
     setSelectedId(id);
   }
@@ -140,34 +137,9 @@ export function useWorkspace() {
     setIsReadingFile(true);
     setImportMessage('正在读取并检查文件...');
 
-    const isPdf = file.name.toLowerCase().endsWith('.pdf');
     try {
-      const id = crypto.randomUUID();
-      const title = file.name.replace(/\.(txt|md|pdf)$/i, '').trim() || '未命名资料';
-      const buffer = await file.arrayBuffer();
-      const content = isPdf
-        ? await (await import('../services/pdfDocument')).extractPdf(buffer, setImportMessage, count => {
-          onPreview?.({ id, title, format: 'pdf', content: '\f'.repeat(count - 1) });
-        })
-        : new TextDecoder('utf-8', { fatal: true }).decode(buffer);
-
-      if (content.includes('\u0000')) {
-        return importFailed('文件包含异常内容，请选择正常的文本文件');
-      }
-
-      if (!isPdf && content.trim() === '') {
-        return importFailed('文件内容为空，请选择包含正文的文件');
-      }
-
-      const newDocument: StudyDocument = {
-        id, title,
-        content,
-        format: isPdf ? 'pdf' : file.name.toLowerCase().endsWith('.md')
-          ? 'markdown'
-          : 'text',
-      };
-
-      if (isPdf) {
+      const newDocument = await readDocument(file, setImportMessage, onPreview);
+      if (newDocument.format === 'pdf') {
         setPdfFiles(previous => new Map(previous).set(newDocument.id, file));
       }
       setDocuments((previous) => [newDocument, ...previous]);
@@ -177,9 +149,7 @@ export function useWorkspace() {
 
       return { ok: true, document: newDocument };
     } catch (error) {
-      if (isPdf) return importFailed(error instanceof Error ? error.message : 'PDF 读取失败');
-      console.error('读取文件失败', error);
-      return importFailed('读取文件失败，请检查文件格式或内容');
+      return importFailed(error instanceof Error ? error.message : '读取文件失败，请检查文件格式或内容');
     } finally {
       setIsReadingFile(false);
     }
@@ -197,6 +167,15 @@ export function useWorkspace() {
     setSaveMessage('');
 
     return true;
+  }
+
+  function appendNote(text: string, targetId = selectedId) {
+    if (!documents.some(d => d.id === targetId) || loadError || isReadingFile) return { ok: false, message: '目标资料不存在或当前无法加入笔记' };
+    const targetNote = notesById[targetId] ?? '';
+    const content = targetNote.trim() ? `${targetNote}\n\n${text}` : text;
+    if (Array.from(content).length > 20000) return { ok: false, message: '加入后笔记超过 20000 个字符，请先精简笔记' };
+    const ok = updateDocumentNote(targetId, content);
+    return { ok, message: ok ? '已加入笔记，可继续摘录' : '加入失败，请重试' };
   }
 
   function deleteDocument(id: string): boolean {
@@ -248,58 +227,32 @@ export function useWorkspace() {
       return false;
     }
 
-    if (saving.current) return false;
+    if (saving.current || conflict) return false;
     saving.current = true;
     setIsSaving(true);
-    const ids = new Set(documents.filter(d => d.format === 'pdf').map(d => d.id));
-    const added = new Map([...pdfFiles].filter(([id]) => !savedPdfIds.current.has(id)));
-    const removed = [...savedPdfIds.current].filter(id => !ids.has(id));
     try {
-      return await withWorkspaceWriteLock(async () => {
-        // PDF 写入等待期间也可能有其他标签页提交，因此必须在同一互斥边界内复核版本。
-        if (conflict || workspaceChangedSince(revision.current)) {
-          setConflict(true);
-          setSaveMessage(WORKSPACE_CONFLICT_MESSAGE);
-          return false;
-        }
-        // 新原件先落盘，清单后提交；旧原件仅在新清单生效后清理。
-        if (added.size) await updatePdfs(added, []);
-        // 防止尚未接入 Web Locks 的旧页面在异步写入期间直接推进 localStorage。
-        if (workspaceChangedSince(revision.current)) throw new Error('WORKSPACE_CONFLICT');
-        const nextRevision = saveWorkspace(documents, notesById, nextPlan, mistakes, nextCards);
-        if (nextRevision === null) throw new Error('工作台写入失败');
+      const result = await commitWorkspace({
+        revision: revision.current, documents, notes: notesById, plan: nextPlan,
+        mistakes, cards: nextCards, pdfFiles, savedPdfIds: savedPdfIds.current,
+      }, (nextRevision, ids) => {
         revision.current = nextRevision;
+        savedPdfIds.current = ids;
         setConflict(false);
         setCards(nextCards);
         setPlan(nextPlan);
         setPlanWarning(undefined);
-        savedPdfIds.current = ids;
         setSavedSnapshot({ documentSnapshot, noteSnapshot, mistakeSnapshot });
         setSaveMessage(mistakesDirty ? '资料、笔记与错题已保存到当前浏览器' : '全部笔记已保存到当前浏览器');
-        if (removed.length) {
-          try { await updatePdfs(new Map(), removed); }
-          catch { setSaveMessage('资料和笔记已保存，旧 PDF 缓存清理失败'); }
-        }
-        return true;
       });
-    } catch (error) {
-      // 只回滚本次新增的原件；若有效存档已引用同 ID（极端并发/重试），必须保留。
-      if (added.size) {
-        const raw = localStorage.getItem('study-workspace-v1');
-        let referenced = new Set<string>();
-        try {
-          const parsed: unknown = raw ? JSON.parse(raw) : null;
-          if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { documents?: unknown }).documents)) {
-            referenced = new Set(((parsed as { documents: { id?: unknown; format?: unknown }[] }).documents)
-              .filter(d => d.format === 'pdf' && typeof d.id === 'string').map(d => d.id as string));
-          }
-        } catch { /* 损坏存档不引用任何新原件 */ }
-        const orphaned = [...added.keys()].filter(id => !referenced.has(id));
-        if (orphaned.length) await updatePdfs(new Map(), orphaned).catch(() => {});
-      }
-      if ((error instanceof Error && error.message === 'WORKSPACE_CONFLICT') || workspaceChangedSince(revision.current)) {
+      if (result === 'conflict') {
         setConflict(true);
-        setSaveMessage(WORKSPACE_CONFLICT_MESSAGE);
+        return false;
+      }
+      if (result === 'cleanup-failed') setSaveMessage('资料和笔记已保存，旧 PDF 缓存清理失败');
+      return true;
+    } catch (error) {
+      if (workspaceChangedSince(revision.current)) {
+        setConflict(true);
       } else {
         console.error('保存笔记失败', error);
         setSaveMessage('保存失败，修改仍保留在当前页面，可导出草稿后重试');
@@ -311,7 +264,13 @@ export function useWorkspace() {
     }
   }
 
-  // 4. 暴露数据和业务操作，内部 setter 留在 Hook 中。
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedChanges]);
+
   return {
     documents,
     selectedId,
@@ -335,7 +294,7 @@ export function useWorkspace() {
     selectDocument,
     loadDemoDocument,
     importDocument,
-    updateDocumentNote,
+    updateDocumentNote, appendNote,
     deleteDocument,
     plan,
     planWarning,
@@ -354,3 +313,5 @@ export function useWorkspace() {
     saveNotes: () => persist(plan),
   };
 }
+
+export type Workspace = ReturnType<typeof useWorkspace>;

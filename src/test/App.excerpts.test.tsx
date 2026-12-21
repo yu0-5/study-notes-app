@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import App from './App';
+import App from '../App';
 const oldRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect');
 beforeEach(() => {
   Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true,

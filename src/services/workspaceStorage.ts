@@ -7,7 +7,7 @@ import { pdfReviewSchema } from '../utils/pdfReview';
 import { PAGE_BREAK } from '../../shared/pdf';
 import type { StudyDocument } from '../types/document';
 
-const WORKSPACE_STORAGE_KEY = 'study-workspace-v1';
+export const WORKSPACE_STORAGE_KEY = 'study-workspace-v1';
 const LEGACY_NOTES_STORAGE_KEY = 'study-notes';
 
 type WorkspaceLoadResult = {

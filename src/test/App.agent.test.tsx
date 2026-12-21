@@ -2,11 +2,11 @@
 import { webcrypto } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import App from './App';
-import { streamAgent } from './services/agentApi';
-import { finishAgent } from './test/agentFixture';
-import type { StudyReport } from '../shared/agent';
-vi.mock('./services/agentApi', () => ({ streamAgent: vi.fn() }));
+import App from '../App';
+import { streamAgent } from '../services/agentApi';
+import { finishAgent } from './agentFixture';
+import type { StudyReport } from '../../shared/agent';
+vi.mock('../services/agentApi', () => ({ streamAgent: vi.fn() }));
 const source = 'Context 用于跨层级共享信息。';
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto);

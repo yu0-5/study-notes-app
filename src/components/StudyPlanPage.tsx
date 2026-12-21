@@ -3,7 +3,7 @@ import { dailyLimits, MAX_PLAN_DAYS, stages, UNIT_MINUTES, type StudyPlan, type 
 import { PAGE_BREAK } from '../../shared/pdf';
 import { addDays, buildPlan, localDay, pageLabel, replan, type Schedule, type Selection } from '../utils/planBuilder';
 import type { StudyDocument } from '../types/document';
-import '../plan.css';
+import '../styles/plan.css';
 
 type Props = {
   documents: StudyDocument[];

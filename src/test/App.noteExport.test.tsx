@@ -1,10 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import App from './App';
-import { downloadMarkdownNote } from './utils/noteExport';
+import App from '../App';
+import { downloadMarkdownNote } from '../utils/noteExport';
 
-vi.mock('./utils/noteExport', async (importOriginal) => ({
-  ...await importOriginal<typeof import('./utils/noteExport')>(),
+vi.mock('../utils/noteExport', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../utils/noteExport')>(),
   downloadMarkdownNote: vi.fn(() => '当前笔记.md'),
 }));
 

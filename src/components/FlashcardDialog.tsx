@@ -3,7 +3,7 @@ import { cardFaces, cardKey, flashcardSchema, type Flashcard } from '../../share
 import { letters, type SolvedQuestion } from '../../shared/quiz';
 import type { StudyDocument } from '../types/document';
 import { sourcePages } from '../utils/sourceQuote';
-import '../cards.css';
+import '../styles/cards.css';
 
 type Props = {
   question?: SolvedQuestion;

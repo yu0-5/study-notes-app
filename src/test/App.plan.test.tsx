@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import App from './App';
-import { loadWorkspace } from './services/workspaceStorage';
+import App from '../App';
+import { loadWorkspace } from '../services/workspaceStorage';
 
 const key = 'study-workspace-v1';
 const workspace = { documents: [{ id: 'a', title: '网络讲义', content: 'TCP', format: 'text' }], notes: { a: '已有笔记' } };

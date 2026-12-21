@@ -3,8 +3,8 @@ import { dueAt, type Flashcard } from '../../shared/cards';
 import type { StudyDocument } from '../types/document';
 import { ratings, reviewChoices, reviewQueue } from '../utils/review';
 import { readSession, writeSession } from '../services/sessionState';
-import '../plan.css';
-import '../cards.css';
+import '../styles/plan.css';
+import '../styles/cards.css';
 
 type Props = {
   cards: Flashcard[];

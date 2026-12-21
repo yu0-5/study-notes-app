@@ -1,10 +1,12 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import type { ChatMessage } from '../types/chat';
+import type { AgentRecord } from './useAgentRun';
+
+type ScrollRecord = Pick<AgentRecord, 'id' | 'status'>;
 
 const BOTTOM_THRESHOLD = 48;
-type Position = { top: number; following: boolean; lastMessageId?: string; lastStatus?: ChatMessage['status'] };
+type Position = { top: number; following: boolean; lastMessageId?: string; lastStatus?: ScrollRecord['status'] };
 
-export function useChatScroll(documentId: string, messages: ChatMessage[], active: boolean, windowStart = 0, revealCompleted = false) {
+export function useChatScroll(documentId: string, messages: ScrollRecord[], active: boolean, windowStart = 0, revealCompleted = false) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const positionsRef = useRef(new Map<string, Position>());
@@ -62,7 +64,7 @@ export function useChatScroll(documentId: string, messages: ChatMessage[], activ
     if (lastMessageId !== position.lastMessageId) position.following = true;
     // Agent 报告整体出现时从正文开头读起；已向上阅读旧内容时不抢滚动。
     if (revealCompleted && viewport && viewport.clientHeight > 0 && position.following
-      && lastMessageId === position.lastMessageId && position.lastStatus === 'waiting' && lastMessage?.status === 'completed') {
+      && lastMessageId === position.lastMessageId && position.lastStatus === 'running' && lastMessage?.status === 'completed') {
       const message = [...(contentRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ?? [])]
         .find(element => element.dataset.messageId === lastMessageId);
       const start = message?.querySelector<HTMLElement>('[data-answer-start]');

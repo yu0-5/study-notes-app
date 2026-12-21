@@ -2,15 +2,15 @@
 import { webcrypto } from 'node:crypto';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import App from './App';
-import { streamAgent } from './services/agentApi';
-import { finishAgent } from './test/agentFixture';
-import type { StudyReport } from '../shared/agent';
+import App from '../App';
+import { streamAgent } from '../services/agentApi';
+import { finishAgent } from './agentFixture';
+import type { StudyReport } from '../../shared/agent';
 
-vi.mock('./services/agentApi', () => ({ streamAgent: vi.fn() }));
-vi.mock('./services/pdfDocument', () => ({ extractPdf: async () => '第一页定义。\f第二页是确认与计量。' }));
-vi.mock('./services/pdfStorage', () => ({ updatePdfs: vi.fn(async () => undefined), readPdf: vi.fn() }));
-vi.mock('./components/PdfReader', () => ({ PdfReader: ({ document, page }: { document: { title: string }; page: number }) =>
+vi.mock('../services/agentApi', () => ({ streamAgent: vi.fn() }));
+vi.mock('../services/pdfDocument', () => ({ extractPdf: async () => '第一页定义。\f第二页是确认与计量。' }));
+vi.mock('../services/pdfStorage', () => ({ updatePdfs: vi.fn(async () => undefined), readPdf: vi.fn() }));
+vi.mock('../components/PdfReader', () => ({ PdfReader: ({ document, page }: { document: { title: string }; page: number }) =>
   <div data-testid="pdf-page">{document.title} · 第 {page} 页</div> }));
 
 beforeEach(() => {

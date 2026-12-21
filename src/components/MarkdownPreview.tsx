@@ -1,6 +1,6 @@
 import { lazy, memo, Suspense } from 'react';
 import Markdown from 'react-markdown';
-import './material.css';
+import '../styles/material.css';
 
 const RichMarkdown = lazy(() => import('./RichMarkdown'));
 

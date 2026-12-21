@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useChatScroll } from './useChatScroll';
-import type { ChatMessage } from '../types/chat';
+import type { AgentRecord } from './useAgentRun';
+
+type ScrollFixture = Pick<AgentRecord, 'id' | 'status'> & { content: string };
 
 let resizeCallbacks: Set<() => void>;
 beforeEach(() => {
@@ -15,8 +17,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const answer = (id = 'answer-a', content = '正文'): ChatMessage[] => [
-  { id, role: 'assistant', content, status: 'streaming', mode: 'ai' },
+const answer = (id = 'answer-a', content = '正文'): ScrollFixture[] => [
+  { id, content, status: 'running' },
 ];
 function Harness({ documentId = 'a', messages = answer(), active = true, revealCompleted = false }) {
   const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, preserveReadingPosition } = useChatScroll(documentId, messages, active, 0, revealCompleted);
@@ -91,7 +93,7 @@ it('切换个人笔记期间不改阅读位置，切换资料后各自保留阅�
 });
 
 it('报告整体完成时展示正文开头，展开原文增加高度后仍保持阅读位置', () => {
-  const waiting: ChatMessage[] = [{ ...answer()[0], status: 'waiting' }];
+  const waiting = answer();
   const view = render(<Harness messages={waiting} revealCompleted />);
   const { layout, resize } = geometry();
   const start = document.querySelector('[data-answer-start]')!;
@@ -106,7 +108,7 @@ it('报告整体完成时展示正文开头，展开原文增加高度后仍保�
 });
 
 it('报告完成不打断用户正在向上阅读的旧内容', () => {
-  const waiting: ChatMessage[] = [{ ...answer()[0], status: 'waiting' }];
+  const waiting = answer();
   const view = render(<Harness messages={waiting} revealCompleted />);
   const { layout, viewport } = geometry();
   viewport.scrollTop = 100; fireEvent.scroll(viewport);

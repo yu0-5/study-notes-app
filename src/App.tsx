@@ -1,136 +1,63 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import './App.css';
-import './request-ui.css';
-import './agent.css';
-import './pdf.css';
+import './styles/layout.css';
+import './styles/notes.css';
+import './styles/request-ui.css';
+import './styles/agent.css';
+import './styles/pdf.css';
 import { stages, type PlanUnit } from '../shared/plan';
 import { localDay, pageLabel } from './utils/planBuilder';
-import type { Evidence } from '../shared/agent';
-import type { MaterialBlock } from '../shared/blocks';
-import { scopePdf } from './utils/agentInput';
+import { StudyPanels } from './components/StudyPanels';
+import { useWorkspaceNavigation } from './hooks/useWorkspaceNavigation';
 import { DocumentReader } from './components/DocumentReader';
-import { NoteEditor } from './components/NoteEditor';
-
 import { DocumentLibrary } from './components/DocumentLibrary';
-
 import { HomePage } from './components/HomePage';
-import { RightWorkspace, type RightPanel } from './components/RightWorkspace';
 import { useQuiz } from './hooks/useQuiz';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useAgentRun } from './hooks/useAgentRun';
-import { AgentAssistantPanel } from './components/AgentAssistantPanel';
 import { SelectionNoteAction } from './components/SelectionNoteAction';
 import { readSession, writeSession } from './services/sessionState';
-import { downloadMarkdownNote, type NoteExportResult } from './utils/noteExport';
-
 import type { StudyDocument } from './types/document';
 import type { SolvedQuestion } from '../shared/quiz';
 import { useReviewClock } from './hooks/useReviewClock';
 
 const ReviewPage = lazy(() => import('./components/ReviewPage'));
 const FlashcardDialog = lazy(() => import('./components/FlashcardDialog'));
-const QuizPanel = lazy(async () => ({ default: (await import('./components/QuizPanel')).QuizPanel }));
-const LessonPanel = lazy(() => import('./features/lesson/LessonPanel'));
 const StudyPlanPage = lazy(async () => ({ default: (await import('./components/StudyPlanPage')).StudyPlanPage }));
 
 function App() {
+  const workspace = useWorkspace();
   const {
-    documents,
-    selectedId,
-
-    selectedDocument,
-    note,
-    notesById,
-    loadError,
-    saveMessage,
-    importMessage,
-    isReadingFile,
-    pdfFiles, updatePdf,
-    isSaving,
-    hasUnsavedChanges,
-    hasNewDocuments,
-    selectDocument,
-    loadDemoDocument,
-    importDocument,
-    updateDocumentNote,
-    deleteDocument,
-    cards, cardWarning, saveCards,
-    plan, planWarning, savePlan,
-    mistakes, mistakesDirty, recordAnswers, forgetMistake,
+    documents, selectedId, selectedDocument, loadError, saveMessage, importMessage,
+    isReadingFile, isSaving, pdfFiles, updatePdf, hasUnsavedChanges, hasNewDocuments,
+    selectDocument, loadDemoDocument, importDocument, deleteDocument,
+    cards, cardWarning, saveCards, plan, planWarning, savePlan, mistakes, recordAnswers,
     saveNotes: handleSaveWorkspace,
-  } = useWorkspace();
-
-  // 引用只切换左侧阅读器，保留右侧主资料的任务和笔记归属。
-  const [referenceId, setReferenceId] = useState('');
-  const [target, setTarget] = useState<{ docId:string; block:MaterialBlock }>();
-  const [lessonBusy,setLessonBusy] = useState(false);
-  const [focus,setFocus] = useState<{id:string; page:number; offset:number; length:number}>();
-  const [pageNumbers, setPageNumbers] = useState<Record<string, number>>({});
-  const reference = documents.find(d => d.id === referenceId && d.id !== selectedId);
+  } = workspace;
+  const navigation = useWorkspaceNavigation(documents, selectedId);
+  const {
+    reference, focus, pageNumbers, setPage, clearReference, activePanel, changePanel,
+    isLibraryOpen, setIsLibraryOpen,
+  } = navigation;
+  const [lessonBusy, setLessonBusy] = useState(false);
   const [preview, setPreview] = useState<{ doc: StudyDocument; file: File }>();
   const reading = preview?.doc ?? reference ?? selectedDocument;
   const [sessionUnit, setSessionUnit] = useState<PlanUnit>();
   const currentUnit = sessionUnit?.documentId === selectedId && plan?.units.includes(sessionUnit)
     && !sessionUnit.completedOn ? sessionUnit : undefined;
 
-  function openSource(params: URLSearchParams) {
-    const doc = documents.find(d => d.id === params.get('documentId') && d.format === 'pdf');
-    const page = Number(params.get('page'));
-    const offset = Number(params.get('offset'));
-    const quote = params.get('quote');
-    const text = doc?.content.split('\f')[page - 1];
-    if (!doc || text === undefined || !Number.isInteger(page)) {
-      window.alert('找不到对应的资料或页码');
-      return;
-    }
-    setIsLibraryOpen(false);
-    setReferenceId(doc.id === selectedId ? '' : doc.id);
-    setPageNumbers(prev => ({ ...prev, [doc.id]: page }));
-    setFocus(quote && Number.isInteger(offset) && offset >= 0 && text.startsWith(quote, offset)
-      ? { id: doc.id, page, offset, length: quote.length } : undefined);
-  }
-
-  function locate(evidence:Evidence, quote?:string) {
-    const page = evidence.page;
-    const doc = documents.find(d=>d.id===evidence.documentId);
-    if (!doc || !page) return;
-    setIsLibraryOpen(false);
-    setReferenceId(doc.id === selectedId ? '' : doc.id);
-    setPageNumbers(prev => ({ ...prev, [doc.id]: page }));
-    const text = doc.content.split('\f')[page-1] ?? '';
-    const offset = evidence.pageOffset ?? text.indexOf(evidence.text);
-    const within = quote ? evidence.text.indexOf(quote) : -1;
-    setFocus(offset >= 0 && text.slice(offset,offset+evidence.text.length) === evidence.text ?
-      {id:doc.id,page,offset:offset + Math.max(0,within),length:within >= 0 ? quote!.length : evidence.text.length} : undefined);
-  }
-
   function openDocument(id: string) {
-    setFocus(undefined);setTarget(undefined);
+    navigation.resetReader();
     setSessionUnit(undefined);
-    setReferenceId('');
     selectDocument(id);
   }
 
   const [isOrganizing, setIsOrganizing] = useState(false);
   const quiz = useQuiz(selectedId, recordAnswers);
   const generatingQuiz = Boolean(quiz.busy && !quiz.busy.grading);
-  const chat = useAgentRun(documents, selectedDocument, Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz);
-
-  const chosen = selectedDocument && target?.docId === selectedId ? target.block : undefined;
-  const lessonScope = selectedDocument && chosen ? [{ ...scopePdf(selectedDocument,{from:chosen.page,to:chosen.page}), focusBlock:chosen.id }] : chat.scope;
-  const quizSource = chat.scope.find(d => d.id === selectedId);
-  const exportDisabledReason = loadError
-    ? '读取异常尚未解决，暂时无法导出笔记'
-    : isReadingFile
-      ? '正在导入资料，请稍后导出笔记'
-      : !selectedDocument
-        ? '请选择资料后导出笔记'
-        : note.trim() === ''
-          ? '先写下一些笔记再导出'
-          : '';
+  const agentDisabled = Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz;
+  const chat = useAgentRun(documents, selectedDocument, agentDisabled);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [isLibraryOpen, setIsLibraryOpen] = useState(false);
   const { now, dueCards } = useReviewClock(cards);
   const [editor, setEditor] = useState<{ question?: SolvedQuestion; excerpt?: { text: string; documentId: string; page?: number } }>();
   const [demoAvailable, setDemoAvailable] = useState(() => readSession<boolean>('study-demo-mode') ?? false);
@@ -154,7 +81,7 @@ function App() {
       setDemoAvailable(true);
       writeSession('study-demo-mode', true);
       loadDemoDocument();
-      setActivePanel('ai');
+      changePanel('ai');
       setView('workspace');
     } catch {
       window.alert('无法连接本地服务，请先运行 npm run demo 后重试。');
@@ -175,21 +102,17 @@ function App() {
   });
   // 刷新后回到之前的页面；会话结束自动清除，不影响工作区存档。
   useEffect(() => { writeSession('study-view', view); }, [view]);
-  const [activePanel, setActivePanel] = useState<RightPanel>('ai');
   const [homeRequest, setHomeRequest] = useState('');
 
   function openUnit(unit: PlanUnit) {
     if (!plan || !documents.some(d => d.id === unit.documentId)) return;
     openDocument(unit.documentId);
     setSessionUnit(unit);
-    if (unit.pages) {
-      const page = unit.pages.from;
-      setPageNumbers(prev => ({ ...prev, [unit.documentId]: page }));
-    }
+    if (unit.pages) setPage(unit.documentId, unit.pages.from);
     const goal = ['学习目标是' + plan.goal + '。', pageLabel(unit.pages), stages[unit.stage].prompt].filter(Boolean);
     chat.prepareUnit(unit.documentId, unit.pages, goal.join(' '));
     setIsLibraryOpen(false);
-    setActivePanel(unit.stage === 'recall' ? 'quiz' : 'ai');
+    changePanel(unit.stage === 'recall' ? 'quiz' : 'ai');
     setView('workspace');
   }
 
@@ -225,48 +148,20 @@ function App() {
     chat.changeDraft(pendingRequest, imported.document.id);
     setHomeRequest('');
     setSearchQuery('');
-    setReferenceId('');
+    clearReference();
     setIsLibraryOpen(imported.document.format !== 'pdf');
-    setActivePanel('ai');
+    changePanel('ai');
     setView('workspace');
     return imported;
   }
 
-  function handleNoteChange(content: string) {
-    updateDocumentNote(selectedId, content);
-  }
-
-  function handleExportNote(): NoteExportResult {
-    if (exportDisabledReason || !selectedDocument) {
-      return {
-        ok: false,
-        message: exportDisabledReason || '请选择资料后导出笔记',
-      };
-    }
-
-    try {
-      // 使用当前内存中的笔记，保留未保存的编辑；不改变保存快照。
-      const fileName = downloadMarkdownNote(selectedDocument.title, note);
-      return { ok: true, fileName };
-    } catch {
-      return {
-        ok: false,
-        message: '导出失败，请重试；当前笔记仍保留在页面中',
-      };
-    }
-  }
-
   // 删除是跨模块操作，统一协调资料、笔记和对话清理。
   function handleDeleteDocument(id: string) {
-    if (loadError || isReadingFile) {
-      return;
-    }
+    if (loadError || isReadingFile) return;
 
     const target = documents.find((doc) => doc.id === id);
 
-    if (!target) {
-      return;
-    }
+    if (!target) return;
 
     const confirmed = window.confirm(
       `删除“${target.title}”、关联笔记及本页对话？\n` +
@@ -276,39 +171,13 @@ function App() {
         '该资料正在进行的问答会停止，未保存的笔记也会移除。删除结果需要点击保存后才会持久化。',
     );
 
-    if (!confirmed) {
-      return;
-    }
-
-    const deleted = deleteDocument(id);
-
-    if (!deleted) {
-      return;
-    }
+    if (!confirmed || !deleteDocument(id)) return;
 
     quiz.clearDocument(id);
     chat.clearDocument(id);
-    if (id === selectedId || id === referenceId) setReferenceId('');
-    setPageNumbers(prev => { const next = { ...prev }; delete next[id]; return next; });
-
+    navigation.forgetDocument(id);
     if (selectedId === id) setSearchQuery('');
   }
-
-  useEffect(() => {
-    if (!hasUnsavedChanges) {
-      return;
-    }
-
-    function handleBeforeUnload(event: BeforeUnloadEvent) {
-      event.preventDefault();
-    }
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-
-    return () => {
-      window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [hasUnsavedChanges]);
 
   return (
     <div className="app-shell">
@@ -357,7 +226,7 @@ function App() {
             onCreate={() => setEditor({})} onHome={() => setView('home')}
             onSource={({ documentId, page }) => {
               openDocument(documentId);
-              if (page) setPageNumbers(prev => ({ ...prev, [documentId]: page }));
+              if (page) setPage(documentId, page);
               setIsLibraryOpen(false);
               setView('workspace');
             }} />
@@ -375,22 +244,22 @@ function App() {
             request={homeRequest}
             onRequestChange={setHomeRequest}
             onStart={() => {
-              if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || loadError || isReadingFile || isOrganizing || generatingQuiz) return;
-              setReferenceId('');
+              if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || agentDisabled) return;
+              clearReference();
               void chat.send(homeRequest);
               setHomeRequest('');
               setIsLibraryOpen(false);
-              setActivePanel('ai');
+              changePanel('ai');
               setView('workspace');
             }}
-            disabled={isReadingFile || Boolean(loadError) || chat.isReplying || isOrganizing || generatingQuiz}
+            disabled={agentDisabled || chat.isReplying}
             message={loadError || chat.sourceError || importMessage}
             onImport={handleImportDocument}
             onLoadDemo={() => void openOfflineDemo()}
             onOpenDocument={(id) => {
               openDocument(id);
               setIsLibraryOpen(false);
-              setActivePanel('ai');
+              changePanel('ai');
               setView('workspace');
             }}
           />
@@ -406,11 +275,7 @@ function App() {
         </header>
 
         <div
-          className={
-            isLibraryOpen
-              ? 'workspace workspace--library-open'
-              : 'workspace'
-          }
+          className={isLibraryOpen ? 'workspace workspace--library-open' : 'workspace'}
           hidden={view !== 'workspace'}
         >
           <DocumentLibrary
@@ -428,92 +293,20 @@ function App() {
           />
           {view === 'workspace' && <DocumentReader document={reading} onUpdate={loadError ? undefined : updatePdf}
             mark={focus && focus.id === reading?.id && focus.page === (pageNumbers[focus.id] ?? 1) ? focus : undefined}
-            actions={{ teach: !reference && !preview && !lessonBusy ? block => {
-              setIsLibraryOpen(false);
-              setTarget({docId:selectedId,block});
-              setActivePanel('lesson');
-            } : undefined }}
+            actions={{ teach: !reference && !preview && !lessonBusy ? navigation.teach : undefined }}
             loadingMessage={preview ? importMessage : undefined} original={preview?.file ?? (reading && pdfFiles.get(reading.id))}
             page={reading ? pageNumbers[reading.id] ?? 1 : 1}
-            onPage={page => { setFocus(undefined); if (reading) setPageNumbers(prev => ({ ...prev, [reading.id]: page })); }}
-            onBack={reference ? () => setReferenceId('') : undefined} />}
-          <RightWorkspace
-            activePanel={activePanel}
-            onPanelChange={panel=>{ if(panel!=='lesson') setTarget(undefined);setActivePanel(panel); }}
-            lessonPanel={activePanel !== 'lesson' ? null : !selectedDocument ? <p>请先导入或选择一份学习资料。</p> :
-              <Suspense fallback={<p role="status">正在打开课堂…</p>}>
-                <LessonPanel key={selectedId + '-' + (chosen?.id ?? '')} primaryId={selectedId} scope={lessonScope}
-                  focus={chosen} onRelease={()=>setTarget(undefined)} onBusy={setLessonBusy}
-                  onNote={text=>{
-                    const value = note.trim() ? note+'\n\n'+text : text;
-                    return Array.from(value).length <= 20000 && updateDocumentNote(selectedId,value);
-                  }}
-                  disabled={Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz || chat.isReplying}
-                  onStart={() => setIsLibraryOpen(false)}
-                  onCitation={locate} />
-              </Suspense>}
-            quizPanel={activePanel !== 'quiz' ? null : !quizSource ? <p>请先导入或选择一份学习资料。</p> :
-              <Suspense fallback={<p role="status">正在打开测验…</p>}>
-                <QuizPanel onCard={question => setEditor({ question })} key={selectedId} quiz={quiz} source={quizSource} range={chat.ranges?.[selectedId]}
-                  onRange={range => chat.setRange(selectedId, range)}
-                  onPage={page => {
-                    setReferenceId('');
-                    setIsLibraryOpen(false);
-                    setPageNumbers(prev => ({ ...prev, [selectedId]: page }));
-                  }}
-                  disabled={Boolean(loadError) || isSaving || isReadingFile} modelBusy={chat.isReplying || isOrganizing}
-                  mistakes={mistakes.filter(m => m.question.evidence.documentId === selectedId)}
-                  dirty={mistakesDirty} saveMessage={saveMessage} onSave={handleSaveWorkspace} onForget={forgetMistake} />
-              </Suspense>}
-            aiPanel={
-              <AgentAssistantPanel
-                document={selectedDocument}
-                documents={documents}
-                active={view === 'workspace' && activePanel === 'ai'}
-                disabled={Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz}
-                agent={chat}
-                onImport={handleImportDocument}
-                onRunStart={() => setIsLibraryOpen(false)}
-                onPdfCitation={(_id,_page,evidence,quote)=>locate(evidence,quote)}
-              />
-            }
-            notesPanel={
-              <NoteEditor
-                key={selectedDocument?.id ?? 'empty'}
-                documentId={selectedDocument?.id ?? null}
-                documentTitle={selectedDocument?.title ?? '未选择资料'}
-                note={note}
-                loadError={loadError}
-                editDisabled={Boolean(loadError) || !selectedDocument}
-                saveDisabled={Boolean(loadError) || isReadingFile || isSaving}
-                saveMessage={
-                  hasUnsavedChanges
-                    ? `有修改尚未保存${saveMessage ? `; ${saveMessage}` : ''}`
-                    : saveMessage
-                }
-                onSource={openSource}
-                onNoteChange={handleNoteChange}
-                onSave={handleSaveWorkspace}
-                exportDisabledReason={exportDisabledReason}
-                onExport={handleExportNote}
-                organizeDisabled={chat.isReplying || generatingQuiz}
-                onOrganizingChange={setIsOrganizing}
-              />
-            }
-          />
+            onPage={page => { if (reading) setPage(reading.id, page); }}
+            onBack={reference ? clearReference : undefined} />}
+          <StudyPanels workspace={workspace} navigation={navigation} chat={chat} quiz={quiz}
+            visible={view === 'workspace'} isOrganizing={isOrganizing} onOrganizingChange={setIsOrganizing}
+            onLessonBusy={setLessonBusy} onImport={handleImportDocument} onCard={question => setEditor({ question })} />
         </div>
       </div>
       <SelectionNoteAction key={selectedId} enabled={view === 'workspace' && Boolean(selectedDocument) && !loadError && !isReadingFile}
         onCreateCard={(text, targetId = selectedId, page) => setEditor({ excerpt: { text, documentId: targetId, page: page ?? pageNumbers[targetId] } })}
-        onOpenNotes={(targetId) => { if (targetId) selectDocument(targetId); setActivePanel('notes'); }}
-        onAppend={(text, targetId = selectedId) => {
-          if (!documents.some(d => d.id === targetId) || loadError || isReadingFile) return { ok: false, message: '目标资料不存在或当前无法加入笔记' };
-          const targetNote = notesById[targetId] ?? '';
-          const content = targetNote.trim() ? `${targetNote}\n\n${text}` : text;
-          if (Array.from(content).length > 20000) return { ok: false, message: '加入后笔记超过 20000 个字符，请先精简笔记' };
-          const ok = updateDocumentNote(targetId, content);
-          return { ok, message: ok ? '已加入笔记，可继续摘录' : '加入失败，请重试' };
-        }} />
+        onOpenNotes={(targetId) => { if (targetId) selectDocument(targetId); changePanel('notes'); }}
+        onAppend={workspace.appendNote} />
     </div>
   );
 }

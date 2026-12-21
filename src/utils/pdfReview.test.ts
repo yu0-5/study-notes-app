@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'vitest';
 import { reviewText } from '../../shared/vision';
 import { scopePdf, coverageWarning } from './agentInput';
 import { updatePdfPage } from './pdfReview';
-import { validateTextFile } from './textFile';
+import { validateTextFile } from '../services/documentImport';
 import { loadWorkspace, saveWorkspace } from '../services/workspaceStorage';
 
 const pdf = { id: 'pdf1', format: 'pdf' as const, title: '测试', content: '第一页\f\f第三页' };
