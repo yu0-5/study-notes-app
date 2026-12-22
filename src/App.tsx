@@ -1,6 +1,6 @@
 import type { CloudSession } from './services/cloudWorkspace';
 import { AccountPanel } from './features/account/AccountPanel';
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Activity, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import './styles/layout.css';
 import './styles/notes.css';
 import './styles/request-ui.css';
@@ -23,6 +23,7 @@ import type { SolvedQuestion } from '../shared/quiz';
 import { useReviewClock } from './hooks/useReviewClock';
 
 const ReviewPage = lazy(() => import('./components/ReviewPage'));
+const KnowledgePage = lazy(() => import('./features/knowledge/KnowledgePage'));
 const FlashcardDialog = lazy(() => import('./components/FlashcardDialog'));
 const StudyPlanPage = lazy(async () => ({ default: (await import('./components/StudyPlanPage')).StudyPlanPage }));
 
@@ -100,8 +101,9 @@ function App({ cloud }: { cloud?: CloudSession }) {
     void handleSaveWorkspace();
   }, [chat.records, hasNewDocuments, isSaving, isReadingFile, handleSaveWorkspace]);
   const cardDisabled = Boolean(loadError) || isReadingFile || isSaving;
-  const [view, setView] = useState<'home' | 'workspace' | 'plan' | 'cards'>(() => {
+  const [view, setView] = useState<'home' | 'workspace' | 'plan' | 'cards' | 'knowledge'>(() => {
     const saved = readSession<string>('study-view');
+    if (cloud && saved === 'knowledge') return 'knowledge';
     return saved === 'workspace' || saved === 'plan' || saved === 'cards' ? saved : 'home';
   });
   // 刷新后回到之前的页面；会话结束自动清除，不影响工作区存档。
@@ -209,6 +211,8 @@ function App({ cloud }: { cloud?: CloudSession }) {
         >
           资料
         </button>
+        {cloud && <button type="button" aria-current={view === 'knowledge' ? 'page' : undefined}
+          onClick={() => setView('knowledge')}>知识库</button>}
         <button type="button" aria-current={view === 'plan' ? 'page' : undefined}
           disabled={isReadingFile || isSaving} onClick={() => setView('plan')}>计划</button>
         <button type="button" aria-current={view === 'cards' ? 'page' : undefined}
@@ -236,6 +240,19 @@ function App({ cloud }: { cloud?: CloudSession }) {
         {demoAvailable && <p className="demo-mode-banner" role="status">
           离线演示：资料研读与互动课堂使用内置内容，笔记整理、随堂测验和 AI 拟题仍需配置密钥。
         </p>}
+        {cloud && <Activity mode={view === 'knowledge' ? 'visible' : 'hidden'}>
+          <Suspense fallback={<p role="status">正在打开知识库…</p>}>
+            <KnowledgePage workspace={workspace} modelBusy={chat.isReplying || isOrganizing || generatingQuiz || lessonBusy}
+              onLibrary={() => { setIsLibraryOpen(true); setView('workspace'); }}
+              onOpen={(id, mark) => {
+                openDocument(id);
+                setIsLibraryOpen(false);
+                if (mark) setPage(id, mark.page, { id, ...mark });
+                changePanel(mark ? 'ai' : 'notes');
+                setView('workspace');
+              }} />
+          </Suspense>
+        </Activity>}
         {view === 'cards' && <Suspense fallback={<p role="status">正在打开复习页…</p>}>
           <ReviewPage cards={cards} now={now} documents={documents} warning={loadError || cardWarning}
             disabled={cardDisabled || !!editor} hasChanges={hasUnsavedChanges} onSave={saveCards}

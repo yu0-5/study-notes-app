@@ -3,6 +3,7 @@ import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import type { WorkspaceData } from '../../shared/workspace.js';
+import { fingerprint } from '../knowledge/chunks.js';
 
 const json = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value));
 const root = () => resolve(process.env.STUDY_FILE_ROOT ?? '.study-data/files');
@@ -69,7 +70,7 @@ export async function writeWorkspace(db: PrismaClient, userId: string, data: Wor
       const current = await tx.workspace.findUniqueOrThrow({ where: { userId } });
       return { status: migrate && current.migrated ? 'already' : 'conflict', revision: current.revision, obsolete: [] };
     }
-    const prior = await tx.document.findMany({ where: { userId }, select: { id: true, fileKey: true } });
+    const prior = await tx.document.findMany({ where: { userId }, select: { id: true, fileKey: true, indexedHash: true } });
     const originals = new Map(prior.map(doc => [doc.id, doc.fileKey]));
     const used = new Set<string>();
     const rows = documents.map(({ id, title, content, format, ...layout }, position) => {
@@ -89,8 +90,19 @@ export async function writeWorkspace(db: PrismaClient, userId: string, data: Wor
       const { recent } = await tx.workspace.findUniqueOrThrow({ where: { userId }, select: { recent: true } });
       await tx.workspace.update({ where: { userId }, data: { recent: recent.filter(id => ids.has(id)) } });
     }
-    await tx.document.deleteMany({ where: { userId } });
-    if (rows.length) await tx.document.createMany({ data: rows });
+    // 保留正文未变的索引和向量，删除或修改正文时由外键在同一事务清除旧片段。
+    const indexed = new Map(prior.map(doc => [doc.id, doc.indexedHash]));
+    const preserve = new Set<string>();
+    for (const row of rows) {
+      if (!indexed.get(row.id) || indexed.get(row.id) !== fingerprint(row)) continue;
+      preserve.add(row.id);
+      const { title, layout, position, fileKey } = row;
+      await tx.document.update({ where: { userId_id: { userId, id: row.id } }, data: { title, layout, position, fileKey } });
+    }
+    await tx.document.deleteMany({ where: { userId, ...(preserve.size && { id: { notIn: [...preserve] } }) } });
+    const added = rows.filter(row => !preserve.has(row.id));
+    if (added.length) await tx.document.createMany({ data: added });
+    if (preserve.size) await tx.note.deleteMany({ where: { userId } });
     const entries = Object.entries(notes);
     if (entries.length) await tx.note.createMany({ data: entries.map(([documentId, content]) => ({ userId, documentId, content })) });
     await tx.card.deleteMany({ where: { userId } });

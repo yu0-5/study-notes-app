@@ -56,7 +56,7 @@ export function useWorkspace(cloud?: CloudSession) {
   const [cards, setCards] = useState(loadResult.cards ?? []);
   const [mistakes, setMistakes] = useState(loadResult.mistakes ?? []);
   const mistakeSnapshot = useMemo(() => JSON.stringify(mistakes), [mistakes]);
-  const [savedSnapshot, setSavedSnapshot] = useState({ documentSnapshot, noteSnapshot, mistakeSnapshot });
+  const [savedSnapshot, setSavedSnapshot] = useState({ documentSnapshot, noteSnapshot, mistakeSnapshot, revision: loadResult.revision });
 
   const [plan, setPlan] = useState(loadResult.plan);
   const [planWarning, setPlanWarning] = useState(loadResult.planWarning);
@@ -268,7 +268,7 @@ export function useWorkspace(cloud?: CloudSession) {
         setCards(nextCards);
         setPlan(nextPlan);
         setPlanWarning(undefined);
-        setSavedSnapshot({ documentSnapshot, noteSnapshot, mistakeSnapshot });
+        setSavedSnapshot({ documentSnapshot, noteSnapshot, mistakeSnapshot, revision: nextRevision });
         if (cloud && hasNewDocuments && recent[0]) {
           void jsonRequest('/api/workspace/recent/' + encodeURIComponent(recent[0]), 'POST').catch(() => {});
         }
@@ -320,7 +320,7 @@ export function useWorkspace(cloud?: CloudSession) {
   }, [hasUnsavedChanges]);
 
   return {
-    documents, recentDocuments, awaitingSync: Boolean(cloud && hasNewDocuments),
+    documents, recentDocuments, revision: savedSnapshot.revision, awaitingSync: Boolean(cloud && hasNewDocuments),
     selectedId,
     notesById,
     selectedDocument,

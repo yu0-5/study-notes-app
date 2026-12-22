@@ -9,6 +9,7 @@ import { PrismaClient } from '@prisma/client';
 import { chromium, type Page } from 'playwright-core';
 import { demoDocuments } from '../src/data/demoDocuments.js';
 import { olsPdf } from './olsFixture.mjs';
+import { checkKnowledge } from './checkKnowledge.js';
 
 if (new URL(process.env.DATABASE_URL!).host !== '127.0.0.1:55439') throw new Error('只允许独立验收库');
 const files = resolve('.study-data/test/files');
@@ -239,6 +240,7 @@ try {
   assert.equal(await a.locator('.pdf-heading h3').textContent(), '复习');
   assert.equal((await workspace(a)).documents.length, 1);
   console.log('PASS PDF import on one device and original rendering on the other, no live model requests');
+  await checkKnowledge(a, base, db, headers, foreignHeaders);
 } finally {
   await browser.close();
   await stop();

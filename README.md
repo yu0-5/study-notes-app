@@ -1,20 +1,28 @@
 # AI 资料研读工作台
 
-StudyNotes 使用 React、TypeScript 和 Express。给出学习目标后，研读 Agent 会搜索和读取选定资料，生成带原文引用的讲解。你可以核对引文、参加互动课堂、整理笔记并安排复习。阶段三加入了账号、PostgreSQL 存档和学习历史，保留原有浏览器存档模式。
+StudyNotes 使用 React、TypeScript 和 Express。给出学习目标后，研读 Agent 会搜索和读取选定资料，生成带原文引用的讲解。你可以核对引文、参加互动课堂、整理笔记并安排复习。阶段四新增账号知识库，可以跨资料检索原文，自选片段提问，再把回答与出处一起加入笔记。
 
 这是参考 AskSia 公开学习流程的独立实现，不声称复现其私有架构。正常模式使用真实 DeepSeek API，失败明确报错；`npm run demo` 提供明确标识的离线 Agent 演示，不伪装成真实模型回答。
 
-[本地启动](#本地启动) / [账号、数据库与迁移](docs/accounts.md) / [代码结构与功能入口](#代码结构) / [离线验收清单](docs/acceptance.md)
+[本地启动](#本地启动) / [账号、数据库与迁移](docs/accounts.md) / [知识库与资料问答](docs/knowledge.md) / [代码结构与功能入口](#代码结构) / [离线验收清单](docs/acceptance.md)
 
 ## 选择保存方式
 
 | 需要的功能 | 启动方式 | 数据存放位置 |
 | --- | --- | --- |
-| 登录、同步、查看报告和恢复课堂 | `npm run dev:cloud` | 专用 PostgreSQL 数据库和后端 PDF 目录 |
+| 登录、同步、知识库、查看报告和恢复课堂 | `npm run dev:cloud` | 专用 PostgreSQL 数据库和后端 PDF 目录 |
 | 沿用浏览器存档 | 未设置 `DATABASE_URL` 时运行 `npm run dev:all` | 当前浏览器的 localStorage 和 IndexedDB |
 | 免密钥演示研读与课堂 | `npm run demo` | 强制使用浏览器存档，跳过账号服务 |
 
 **需要沿用旧资料时，首次登录请先迁移。** 在原浏览器中打开与旧存档完全相同的地址，注册后进入“账号 → 从本机迁移”。迁移会保留原存档。账号一旦写入过工作区就无法再执行此操作。详见[迁移步骤和限制](docs/accounts.md#迁移浏览器存档)。
+
+## 知识库与资料问答
+
+1. 运行 `npm run db:generate` 和 `npm run dev:cloud`，登录账号并同步资料。打开侧栏“知识库”，选择全部或部分资料，输入问题并点击“检索”。只索引资料正文，不读取私人笔记。扫描版 PDF 请先确认识别文字并同步。
+2. 普通检索在后端结合 BM25 和本地稀疏向量排序，无需模型密钥。点击“查看原文”核对文本行号或 PDF 页码。配置向量服务后，可另点“语义增强”，此时会向该服务发送问题和检索范围内尚需编码的原文。
+3. 勾选 1 至 6 个片段，点击“根据所选片段回答”。正常模式会将问题和勾选的原文发给问答模型，可能产生费用。核对引文后，选择笔记所属资料并点“加入笔记”。
+
+在 PowerShell 中设置 `$env:DEMO_MODE = '1'` 后执行 `npm.cmd run dev:cloud`，可体验账号知识库的离线摘录，外部向量服务关闭。`npm run demo` 使用浏览器存档，页面没有知识库入口。配置、数据流和使用限制见[知识库说明](docs/knowledge.md)。
 
 ## 功能与流程
 
@@ -24,10 +32,10 @@ StudyNotes 使用 React、TypeScript 和 Express。给出学习目标后，研�
 - 导入后进入资料库、原文、AI 助手三栏，资料库可收起。助手顶部“本次研读”可选择当前资料之外的参考材料。
 - 一次最多 5 份、合计 50,000 个 Unicode 码点；目标最多 4,000 码点。发送时选定文本快照提交给后端，初轮模型只得到目录与目标，通过工具读取需要的片段。
 - 工具为 `list_documents`、`get_document_outline`、`read_section`、`search_documents`、`read_passage`、`read_page_blocks`、`get_formula`、`get_table`、`inspect_page_region`、`submit_report`，全部只读或提交内存报告。整体导学先查看章节目录，局部答疑按需搜索。模型不执行任意代码，不自动修改个人笔记。
-- 后端用 SHA-256 校验资料版本，稳定分段并保留原文范围。搜索使用确定性关键词与中文双字匹配，允许模型根据实际结果改查询；未使用向量数据库。
+- 后端用 SHA-256 校验资料版本，稳定分段并保留原文范围。研读 Agent 的 `search_documents` 工具仍使用关键词与中文双字匹配，模型可以根据返回结果调整查询。账号知识库有独立的索引和排序流程。
 - Markdown 识别 ATX 标题层级与围栏代码；短代码块整体保留，超长或未闭合代码标记 `partialCode`。TXT 以全文章节导航，不把井号识别为标题。Setext 标题暂不支持。
 - 目录和章节正文分别分页，返回 `nextCursor`；章节读取仅包含自身正文，不自动包含子章节。目录不登记已读证据，只有实际返回的正文可引用。章节 ID 绑定资料身份和版本。
-- 搜索按正文和章节标题匹配，不把文件标题当作所有片段的相关依据；同分按资料及原文顺序返回。关键词检索仍可能漏召回，同义理解不是已实现能力。
+- 研读工具按正文和章节标题匹配，不把文件标题当作所有片段的相关依据。同分按资料及原文顺序返回，关键词检索可能漏掉同义表达。
 - 报告引用只能来自本次真正读取过的原文。读取工具按段返回编号，模型选择编号，服务端从当前任务的证据表还原连续原文。服务端和浏览器都会核对资料版本与精确引文。点击引用可核对原文。文本引用显示行号，PDF 引用会跳转至原文件对应页。跨资料查看后可返回主资料。通用知识单独标记 AI 补充。来源存在不证明结论语义完全正确。
 - 执行步骤实时推送，工具调用参数支持跨流分片聚合，完整校验后才执行；最终结构化报告经校验后整体展示，不是逐字流式展示最终报告。
 - 按主资料隔离草稿与任务结果，默认最近 10 个任务可展开。最近两份成功报告可作为下一问历史，合计最多 12,000 码点并标记省略。账号模式下还可在“账号 → 学习历史”回看已完成的报告。
@@ -98,7 +106,7 @@ npm.cmd run dev:cloud
 
 脚本将在本机 55438 端口启动专用数据库、应用迁移并运行前后端。若已设置 `DATABASE_URL`，脚本会对该地址指向的数据库执行迁移。请先确认目标库。其他安装路径、Docker Compose、已有数据库、旧资料迁移和停止方法见[账号模式说明](docs/accounts.md)。
 
-打开 [StudyNotes](http://127.0.0.1:5173)，点击“创建账号”。注册、导入、保存和同步无需模型密钥。
+打开 [StudyNotes](http://127.0.0.1:5173)，点击“创建账号”。注册、导入、保存、同步和知识库普通检索无需模型密钥。
 
 ### 模型配置与普通开发
 
@@ -223,6 +231,7 @@ study-notes-app/
 ├── src/                         React 应用
 │   ├── main.tsx 与 App.tsx      挂载、页面切换、跨模块协调
 │   ├── features/account/        注册登录、迁移、冲突处理和历史
+│   ├── features/knowledge/      检索范围、片段选择、引文定位和笔记摘录
 │   ├── components/              资料库、阅读器、学习面板、计划和复习
 │   ├── features/lesson/         互动课堂的界面、播放、录音和请求
 │   ├── hooks/                   工作区、导航、研读、测验等状态逻辑
@@ -234,6 +243,7 @@ study-notes-app/
 ├── server/                      Express 服务
 │   ├── index.ts → routes/       注册接口，绑定请求和服务
 │   ├── agent/                   研读图、文档索引、取证工具和预算
+│   ├── knowledge/               知识库分段、混合检索、向量服务与问答校验
 │   ├── lessons/                 课堂流程、模型输出校验和会话
 │   ├── models/ 与 voice/        模型装配、视觉识别和语音适配
 │   ├── services/                模型客户端、笔记整理和出题
@@ -258,6 +268,7 @@ study-notes-app/
 | 发起研读、停止或重试 | [useAgentRun](src/hooks/useAgentRun.ts) → [agentApi](src/services/agentApi.ts) | [agentRuns](server/routes/agentRuns.ts) → [runtime](server/agent/runtime.ts) → [tools](server/agent/tools.ts)，事件经 [SSE 解析器](shared/sse.ts) 返回 |
 | 打断、答疑、续讲 | [useLesson](src/features/lesson/useLesson.ts) → [lessonApi](src/features/lesson/lessonApi.ts) | [课堂会话](server/lessons/service.ts) 校验动作，[课堂图](server/lessons/graph.ts) 推进教学阶段 |
 | 账号与学习历史 | [AccountPanel](src/features/account/AccountPanel.tsx) → [apiClient](src/services/apiClient.ts) | [鉴权](server/middleware/accounts.ts)、[学习历史](server/repositories/history.ts) |
+| 知识库检索与问答 | [KnowledgePage](src/features/knowledge/KnowledgePage.tsx) → [useKnowledge](src/features/knowledge/useKnowledge.ts) | [分段](server/knowledge/chunks.ts)、[排序](server/knowledge/rank.ts)、[向量编码](server/knowledge/embeddings.ts)、[引文校验](server/knowledge/answer.ts) |
 | 保存资料与笔记 | [useWorkspace](src/hooks/useWorkspace.ts) → [workspaceCommit](src/services/workspaceCommit.ts) | 浏览器使用 [pdfStorage](src/services/pdfStorage.ts) 和 [workspaceStorage](src/services/workspaceStorage.ts)，账号使用 [cloudWorkspace](src/services/cloudWorkspace.ts) 和 [后端事务](server/repositories/workspace.ts) |
 | 测验、计划与闪卡 | [useQuiz](src/hooks/useQuiz.ts)、[StudyPlanPage](src/components/StudyPlanPage.tsx)、[ReviewPage](src/components/ReviewPage.tsx) | [判分](shared/quiz.ts)、[计划生成](src/utils/planBuilder.ts)、[FSRS 调度](src/utils/review.ts) |
 
@@ -272,6 +283,7 @@ study-notes-app/
 ```powershell
 npm.cmd run check
 npm.cmd run eval:retrieval
+npm.cmd run eval:knowledge
 ```
 
 包含 ESLint、Vitest、两份 SSE/模型流解析脚本、TypeScript 与生产构建。另可用 `npm run check:demo` 检查离线 Runtime；先运行 `npm run demo`，再执行 `npm run check:demo:http`，可验证真实 HTTP/SSE 链路确实使用 `demo-offline` 且引用来自讲义正文。GitHub Actions 在 push 和 pull request 执行 npm ci 和 npm run check，具体远程结果以 Actions 页面为准。
@@ -289,3 +301,7 @@ npm.cmd run eval:retrieval
 ### 阶段三账号验收
 
 安装 PostgreSQL 命令行工具与 Edge 后，运行 `npm run check:cloud`。脚本自动构建，使用独立的本机验收库、两个浏览器上下文和内置演示模型。详见[离线验收清单](docs/acceptance.md)。
+
+### 阶段四知识库验收
+
+`npm run eval:knowledge` 在合成资料上对比关键词检索和本地混合检索，报告前 3 条结果的召回率、平均倒数排名和负例空结果率。`npm run check:cloud` 还检查知识库账号隔离、索引更新、模拟向量缓存、跨资料引用与笔记同步。外部向量召回效果与真实生成质量需单独评估。复现步骤见[阶段四知识库验收](docs/acceptance.md#阶段四知识库验收)。

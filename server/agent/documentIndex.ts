@@ -6,7 +6,8 @@ export type IndexedSection = { title: string; level: number; parent: number | nu
 export type IndexedRange = { start: number; end: number; section: number; code: boolean; partialCode: boolean };
 
 // 只识别 Markdown ATX 标题和围栏代码。原文不重写，位置始终按 UTF-16 计算。
-export function indexDocument(doc: DocumentSnapshot): { sections: IndexedSection[]; ranges: IndexedRange[] } {
+export function indexDocument(doc: DocumentSnapshot, maxPoints = 1200): { sections: IndexedSection[]; ranges: IndexedRange[] } {
+  if (!Number.isSafeInteger(maxPoints) || maxPoints <= 0) throw new RangeError('分段长度无效');
   const source = doc.normalizedContent;
   const sections: IndexedSection[] = [];
   // 每个 PDF 物理页独立分块，保留空页和 UTF-16 偏移，禁止一条证据跨页。
@@ -15,7 +16,7 @@ export function indexDocument(doc: DocumentSnapshot): { sections: IndexedSection
     let offset = 0;
     for (const page of source.split(PAGE_BREAK)) {
       const section = sections.length;
-      const parsed = indexDocument({ ...doc, format: 'text', normalizedContent: page });
+      const parsed = indexDocument({ ...doc, format: 'text', normalizedContent: page }, maxPoints);
       sections.push({ title: '第 ' + (doc.firstPage! + section) + ' 页', level: 1, parent: null,
         start: offset, end: offset + page.length });
       for (const r of parsed.ranges) {
@@ -66,18 +67,18 @@ export function indexDocument(doc: DocumentSnapshot): { sections: IndexedSection
       if (block.code) {
         flush();
         let start = block.start;
-        for (let i = 0; i < chars.length; i += 1200) {
-          const stop = start + chars.slice(i, i + 1200).join('').length;
-          ranges.push({ start, end: stop, section: sectionIndex, code: true, partialCode: chars.length > 1200 || Boolean(fence && block.start === fence.start) });
+        for (let i = 0; i < chars.length; i += maxPoints) {
+          const stop = start + chars.slice(i, i + maxPoints).join('').length;
+          ranges.push({ start, end: stop, section: sectionIndex, code: true, partialCode: chars.length > maxPoints || Boolean(fence && block.start === fence.start) });
           start = stop;
         }
         pending = end = block.end;
       } else {
-        if (points + chars.length > 1200) flush();
-        for (let i = 0; i < chars.length; i += 1200) {
-          const part = chars.slice(i, i + 1200);
+        if (points + chars.length > maxPoints) flush();
+        for (let i = 0; i < chars.length; i += maxPoints) {
+          const part = chars.slice(i, i + maxPoints);
           end += part.join('').length; points += part.length;
-          if (points === 1200) flush();
+          if (points === maxPoints) flush();
         }
       }
     }

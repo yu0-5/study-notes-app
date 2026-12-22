@@ -2,6 +2,7 @@ import { PrismaClient } from '@prisma/client';
 import { accounts } from './middleware/accounts.js';
 import { createHistory } from './repositories/history.js';
 import { workspaceRouter } from './routes/workspace.js';
+import { knowledgeRouter } from './routes/knowledge.js';
 import { existsSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import express from 'express';
@@ -49,6 +50,7 @@ const acquireModelTask = () => {
   return () => { modelBusy = false; };
 };
 
+if (db) app.use(knowledgeRouter(db, acquireModelTask));
 app.use(createStudyChatRouter({ stream: streamOrganizeNotes, acquire: acquireModelTask }));
 app.use(createAgentRouter({ acquire: acquireModelTask, model: agent, history }));
 const lessons = createLessonRouter({

@@ -16,6 +16,7 @@
     "test:watch": "vitest",
     "eval:live": "tsx server/scripts/evaluateLive.ts",
     "eval:retrieval": "tsx server/scripts/evaluateRetrieval.ts",
+    "eval:knowledge": "tsx server/scripts/evaluateKnowledge.ts",
     "test:parsers": "tsx server/scripts/checkSseParser.ts && tsx server/scripts/checkDeepSeekStreamParser.ts",
     "check:ols": "tsx scripts/checkOls.mjs",
     "check:demo": "tsx scripts/checkDemoModel.ts",

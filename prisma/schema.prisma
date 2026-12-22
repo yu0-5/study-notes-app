@@ -41,19 +41,42 @@ model Workspace {
 }
 
 model Document {
-  userId    String    @db.Uuid
-  id        String
-  workspace Workspace @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  position  Int
-  title     String
-  format    String
-  content   String    @db.Text
-  layout    Json?
-  fileKey   String?   @db.Uuid
-  note      Note?
+  userId      String           @db.Uuid
+  id          String
+  workspace   Workspace        @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  position    Int
+  title       String
+  format      String
+  content     String           @db.Text
+  layout      Json?
+  fileKey     String?          @db.Uuid
+  note        Note?
+  indexedHash String?
+  chunks      KnowledgeChunk[]
 
   @@id([userId, id])
   @@index([userId, position])
+}
+
+model KnowledgeChunk {
+  userId     String   @db.Uuid
+  documentId String
+  document   Document @relation(fields: [userId, documentId], references: [userId, id], onDelete: Cascade)
+  id         String
+  heading    String
+  text       String
+  start      Int
+  end        Int
+  lineStart  Int
+  lineEnd    Int
+  page       Int?
+  pageOffset Int?
+  sparse     Json
+  encoder    String?
+  embedding  Float[]  @default([]) @db.Real
+
+  @@id([userId, id])
+  @@index([userId, documentId, start])
 }
 
 model Note {
