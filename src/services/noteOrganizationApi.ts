@@ -1,3 +1,4 @@
+import { apiFetch } from './apiClient';
 import { z } from 'zod';
 import type { StudyChatInput } from '../../shared/chat';
 import { createSseParser } from '../../shared/sse';
@@ -14,7 +15,7 @@ export async function streamNoteOrganization(
   input: StudyChatInput, signal: AbortSignal, onDelta: (text: string) => void,
 ): Promise<{ model: string; content: string }> {
   const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(130000)]);
-  const response = await fetch('/api/notes/organize/stream', {
+  const response = await apiFetch('/api/notes/organize/stream', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input), signal: requestSignal,
   });

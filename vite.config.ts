@@ -17,6 +17,8 @@ export default defineConfig({
   ],
   //浏览器请求 Vite 地址下的 /api 路径时，由 Vite 转发给后端
   server: {
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.study-data/**'] },
+    watch: { ignored: ['**/.study-data/**'] },
     proxy: {
       '/api/lessons/': {
         target: apiTarget,

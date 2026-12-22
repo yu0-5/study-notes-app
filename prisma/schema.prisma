@@ -1,0 +1,104 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String     @id @default(uuid()) @db.Uuid
+  email     String     @unique
+  password  String
+  createdAt DateTime   @default(now())
+  sessions  Session[]
+  workspace Workspace?
+  history   History[]
+}
+
+model Session {
+  digest    String   @id
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Workspace {
+  userId    String     @id @db.Uuid
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  revision  Int        @default(0)
+  recent    String[]   @default([])
+  migrated  Boolean    @default(false)
+  plan      Json?
+  updatedAt DateTime   @updatedAt
+  documents Document[]
+  cards     Card[]
+  mistakes  Mistake[]
+}
+
+model Document {
+  userId    String    @db.Uuid
+  id        String
+  workspace Workspace @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  position  Int
+  title     String
+  format    String
+  content   String    @db.Text
+  layout    Json?
+  fileKey   String?   @db.Uuid
+  note      Note?
+
+  @@id([userId, id])
+  @@index([userId, position])
+}
+
+model Note {
+  userId     String   @db.Uuid
+  documentId String
+  document   Document @relation(fields: [userId, documentId], references: [userId, id], onDelete: Cascade)
+  content    String   @db.Text
+
+  @@id([userId, documentId])
+}
+
+model Card {
+  userId    String    @db.Uuid
+  workspace Workspace @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  id        String
+  position  Int
+  data      Json
+
+  @@id([userId, id])
+}
+
+model Mistake {
+  userId    String    @db.Uuid
+  workspace Workspace @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  position  Int
+  data      Json
+
+  @@id([userId, position])
+}
+
+model History {
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id         String   @db.Uuid
+  documentId String
+  sourceIds  String[] @default([])
+  kind       String
+  title      String
+  goal       String
+  data       Json
+  updatedAt  DateTime @updatedAt
+  createdAt  DateTime @default(now())
+  revision   Int      @default(1)
+
+  @@id([userId, id])
+  @@index([userId, updatedAt])
+  @@index([userId, documentId])
+}

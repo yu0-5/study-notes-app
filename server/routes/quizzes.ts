@@ -8,7 +8,7 @@ type Options = { acquire: () => (() => void) | null; model?: QuizModel; now?: ()
 
 export function createQuizRouter({ acquire, model = deepSeekQuiz, now = Date.now }: Options) {
   const router = Router();
-  const papers = new Map<string, { expires: number; questions: SolvedQuestion[]; submitted?: string }>();
+  const papers = new Map<string, { owner?: string; expires: number; questions: SolvedQuestion[]; submitted?: string }>();
   function prune() {
     const time = now();
     for (const [id, paper] of papers) if (paper.expires <= time) papers.delete(id);
@@ -36,7 +36,7 @@ export function createQuizRouter({ acquire, model = deepSeekQuiz, now = Date.now
       prune();
       if (papers.size >= 64) papers.delete(papers.keys().next().value!);
       const id = randomUUID();
-      papers.set(id, { questions, expires: now() + 2 * 3600000 });
+      papers.set(id, { owner: res.locals.userId, questions, expires: now() + 2 * 3600000 });
       res.set('Cache-Control', 'no-store').json({ id, documentId: parsed.data.document.id, contentHash: parsed.data.document.contentHash,
         questions: questions.map(({ stem, options }) => ({ stem, options })) });
     } catch (error) {
@@ -55,7 +55,7 @@ export function createQuizRouter({ acquire, model = deepSeekQuiz, now = Date.now
     prune();
     const { id, answers } = parsed.data;
     const paper = papers.get(id);
-    if (!paper) { res.status(410).json({ message: '测验已过期或服务已重启，请重新出题。' }); return; }
+    if (!paper || paper.owner !== res.locals.userId) { res.status(410).json({ message: '测验已过期或服务已重启，请重新出题。' }); return; }
     if (paper.questions.length !== answers.length) { res.status(400).json({ message: '请完成全部题目' }); return; }
     const signature = answers.join('');
     if (paper.submitted && paper.submitted !== signature) {

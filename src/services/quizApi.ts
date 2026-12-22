@@ -1,9 +1,10 @@
+import { apiFetch } from './apiClient';
 import { gradeResult, quizPaper, score, type Choice, type QuizPaper, type QuizRequest } from '../../shared/quiz';
 import { pageAt } from '../../shared/pdf';
 import type { DocumentSnapshot } from '../../shared/agent';
 
 async function post(path: string, data: unknown, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch('/api/quizzes' + path, {
+  const response = await apiFetch('/api/quizzes' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data), signal: AbortSignal.any([signal, AbortSignal.timeout(path ? 15000 : 130000)]),
   });

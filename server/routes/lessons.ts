@@ -1,3 +1,4 @@
+import type { LearningHistory } from '../repositories/history.js';
 import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { agentRequestSchema } from '../../shared/agent.js';
@@ -6,7 +7,7 @@ import { maxRecordingSeconds, microphoneRate } from '../../shared/lessonAudio.js
 import { createLessonService, LessonHttpError } from '../lessons/service.js';
 import type { LessonModel } from '../lessons/model.js';
 import type { LessonVoice } from '../voice/lessonVoice.js';
-import { attachLessonSpeech } from './lessonSpeech.js';
+import { attachLessonSpeech, type AuthorizeSpeech } from './lessonSpeech.js';
 import type { Server } from 'node:http';
 
 const mediaQuery = z.object({ turn: z.coerce.number().int().positive(), cue: z.string().max(40).default('') });
@@ -40,11 +41,18 @@ function endpoint(handle: (req: Request, res: Response, signal: AbortSignal) => 
   };
 }
 
-export function createLessonRouter({ model, voice, acquire }: {
+export function createLessonRouter({ model, voice, acquire, history, authorize }: {
+  history?: LearningHistory; authorize?: AuthorizeSpeech;
   model: LessonModel; voice: LessonVoice; acquire: () => (() => void) | null;
 }) {
   const router = Router();
   const service = createLessonService(model, acquire, voice.mode);
+  async function archive(userId: string, id: string) {
+    if (!history) return;
+    const { revision, input, lesson } = service.checkpoint(id);
+    try { await history.lesson(userId, id, revision, { input, lesson }); }
+    catch { throw new LessonHttpError(503, '课堂记录保存失败，请重试'); }
+  }
   const id = (req: Request) => z.uuid().parse(req.params.id);
   const guardId = (req: Request) => {
     try { return id(req); } catch { throw new LessonHttpError(404, '课堂无法访问'); }
@@ -52,13 +60,27 @@ export function createLessonRouter({ model, voice, acquire }: {
   router.post('/api/lessons', endpoint(async (req, res, signal) => {
     const input = agentRequestSchema.safeParse(req.body);
     if (!input.success) throw new LessonHttpError(400, input.error.issues[0]?.message ?? '开课范围无效');
-    res.status(201).json(await service.start(input.data, signal));
+    if (history && !await history.hasSources(res.locals.userId, input.data).catch(() => false)) {
+      throw new LessonHttpError(409, '资料已删除或尚未同步，请刷新工作区');
+    }
+    const lesson = await service.start(input.data, signal);
+    await archive(res.locals.userId, lesson.lessonId);
+    res.status(201).json(lesson);
+  }));
+  if (history) router.post('/api/lessons/:id/reopen', endpoint(async (req, res, signal) => {
+    const saved = await history.checkpoint(res.locals.userId, guardId(req));
+    if (!saved || saved.lesson.phase === 'completed') throw new LessonHttpError(409, '无法继续这堂课');
+    const lesson = await service.start(saved.input, signal, saved.lesson);
+    await archive(res.locals.userId, lesson.lessonId);
+    res.status(201).json({ lesson, input: saved.input });
   }));
   router.get('/api/lessons/:id', endpoint(async (req, res) => { res.json(service.read(guardId(req))); }));
   router.post('/api/lessons/:id/actions', endpoint(async (req, res, signal) => {
     const input = lessonActionSchema.safeParse(req.body);
     if (!input.success) throw new LessonHttpError(400, '课堂动作无效');
-    res.json(await service.send(guardId(req), input.data, signal));
+    const result = await service.send(guardId(req), input.data, signal);
+    await archive(res.locals.userId, result.lessonId);
+    res.json(result);
   }));
   router.get('/api/lessons/:id/audio', endpoint(async (req, res, signal) => {
     if (voice.mode === 'unavailable') throw new LessonHttpError(503, '语音服务尚未配置');
@@ -78,5 +100,5 @@ export function createLessonRouter({ model, voice, acquire }: {
     const text = await service.media(guardId(req), 'asr', turn, cue || null, signal, (_current, inner) => voice.transcribe(audio, inner));
     res.json({ text });
   }, 23000));
-  return Object.assign(router, { attachSpeech: (server: Server) => attachLessonSpeech(server, service, voice) });
+  return Object.assign(router, { attachSpeech: (server: Server) => attachLessonSpeech(server, service, voice, authorize) });
 }

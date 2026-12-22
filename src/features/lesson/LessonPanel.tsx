@@ -25,7 +25,8 @@ function Sources({ cue, onCitation }: { cue: LessonCue; onCitation: (evidence: E
   </div> : null;
 }
 
-export default function LessonPanel({ primaryId, scope, disabled, onCitation, onStart, focus, onBusy, onRelease, onNote }: {
+export default function LessonPanel({ resumeId, primaryId, scope, disabled, onCitation, onStart, focus, onBusy, onRelease, onNote }: {
+  resumeId?: string;
   primaryId: string;
   scope: ScopedDocument[];
   disabled: boolean;
@@ -70,6 +71,11 @@ export default function LessonPanel({ primaryId, scope, disabled, onCitation, on
       onStart();
       void controller.begin(goal);
     }}>
+      {resumeId && !lesson && <div className="lesson-controls">
+        <button type="button" className="lesson-primary" disabled={disabled || occupied} onClick={() => {
+          onStart(); void controller.begin('', resumeId);
+        }}>从上次进度继续</button><span>使用保存的原文和讲解进度，也可以在下方重新开课。</span>
+      </div>}
       {focus && <div><strong>{scope[0]?.firstPage ? '第 ' + focus.page + ' 页' : ''}选中的{blockLabels[focus.type]}</strong>
         <MarkdownPreview content={focus.type === 'formula' && !focus.text.startsWith('$')
           ? '$$\n' + focus.text + '\n$$' : focus.text} /><button type="button" onClick={onRelease} disabled={occupied}>恢复研读范围</button></div>}

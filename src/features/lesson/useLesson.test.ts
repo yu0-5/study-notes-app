@@ -5,7 +5,7 @@ import { useLesson } from './useLesson';
 import { lessonAction, startLesson, streamTranscript } from './lessonApi';
 import { createLessonPlayer, startLessonMic } from './lessonMedia';
 
-vi.mock('../../utils/agentInput', () => ({ createAgentInput: async () => ({}) }));
+vi.mock('../../utils/agentInput', () => ({ createAgentInput: async (primaryDocumentId: string) => ({ primaryDocumentId }) }));
 vi.mock('./lessonApi', () => ({ startLesson: vi.fn(), lessonAction: vi.fn(), streamTranscript: vi.fn() }));
 vi.mock('./lessonMedia', () => ({
   startLessonMic: vi.fn(), createLessonPlayer: vi.fn(), isPlaybackEcho: () => false,

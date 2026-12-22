@@ -1,5 +1,6 @@
+import { apiFetch } from '../../services/apiClient';
 import { lessonSnapshotSchema, type LessonAction, type LessonSnapshot } from '../../../shared/lesson';
-import type { AgentRunRequest } from '../../../shared/agent';
+import { agentRequestSchema, type AgentRunRequest } from '../../../shared/agent';
 
 const root = '/api/lessons';
 const post = (body: unknown): RequestInit => ({
@@ -7,7 +8,7 @@ const post = (body: unknown): RequestInit => ({
 });
 
 async function request(path: string, init?: RequestInit) {
-  const response = await fetch(root + path, init);
+  const response = await apiFetch(root + path, init);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(typeof body?.message === 'string' ? body.message : '课堂请求失败，请重试');
@@ -17,6 +18,11 @@ async function request(path: string, init?: RequestInit) {
 
 export async function startLesson(input: AgentRunRequest, signal: AbortSignal) {
   return lessonSnapshotSchema.parse(await (await request('', { ...post(input), signal })).json());
+}
+
+export async function reopenLesson(id: string, signal: AbortSignal) {
+  const data = await (await request('/' + id + '/reopen', { ...post({}), signal })).json();
+  return { input: agentRequestSchema.parse(data.input), lesson: lessonSnapshotSchema.parse(data.lesson) };
 }
 
 export async function lessonAction(current: LessonSnapshot, action: LessonAction['action'], signal?: AbortSignal) {

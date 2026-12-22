@@ -26,3 +26,5 @@ dist-ssr
 .env
 .env.*
 !.env.example
+# Private PostgreSQL cluster, local credentials and uploaded originals
+.study-data/

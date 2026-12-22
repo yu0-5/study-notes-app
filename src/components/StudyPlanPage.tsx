@@ -178,7 +178,7 @@ export function StudyPlanPage({ documents, selectedId, plan, warning, disabled, 
     if (disabled) return;
     setError(''); setSaved('');
     if (!await onSave(nextPlan)) {
-      setError('保存失败，原计划未变。请检查浏览器存储空间后重试。');
+      setError('保存失败，原计划未变。请检查存储空间、连接和同步状态后重试。');
       return;
     }
     if (mode !== 'view') setFilter('all');

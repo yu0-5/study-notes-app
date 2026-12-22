@@ -25,7 +25,7 @@ const children = [
     cwd: root, stdio: 'inherit', env: process.env,
   }),
   spawn(process.execPath, [tsxEntry, 'server/index.ts'], {
-    cwd: root, stdio: 'inherit', env: { ...process.env, ...(demo ? { DEMO_MODE: '1' } : {}),
+    cwd: root, stdio: 'inherit', env: { ...process.env, ...(demo ? { DEMO_MODE: '1', STUDY_GUEST: '1' } : {}),
       ...(windowsVoice ? { VOICE_PROVIDER: 'windows' } : {}) },
   }),
 ];

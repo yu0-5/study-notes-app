@@ -13,7 +13,7 @@ type AgentSession = {
   records?: Record<string, AgentRecord[]>;
 };
 
-// 研读记录只在会话内恢复：刷新保留报告与草稿，关闭标签页即清除。
+// 本页的即时状态按账号隔离，服务端已完成报告另由历史接口读取。
 function loadAgentSession(): AgentSession {
   const saved = readSession<AgentSession>(SESSION_KEY);
   if (!saved || typeof saved !== 'object') return {};
@@ -94,7 +94,8 @@ export function useAgentRun(documents: StudyDocument[], selected: StudyDocument 
   function clearDocument(documentId: string) {
     if (activeRef.current?.scopeIds.includes(documentId)) stop();
     prepared.current.delete(documentId);
-    setRecords(prev => { const next = { ...prev }; delete next[documentId]; return next; });
+    setRecords(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => id !== documentId)
+      .map(([id, items]) => [id, items.filter(item => !item.scopeIds.includes(documentId))])));
     setDrafts(prev => { const next = { ...prev }; delete next[documentId]; return next; });
     setRanges(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => key !== documentId)
       .map(([key, byDoc]) => [key, Object.fromEntries(Object.entries(byDoc).filter(([doc]) => doc !== documentId))])));

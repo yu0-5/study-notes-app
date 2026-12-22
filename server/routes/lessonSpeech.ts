@@ -1,4 +1,4 @@
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
 import { frameBytes, maxPcmBytes, microphoneRate, wavFromPcm } from '../../shared/lessonAudio.js';
@@ -49,9 +49,10 @@ function receive(socket: WebSocket, voice: LessonVoice, signal: AbortSignal) {
 
 // Each socket belongs to one already interrupted turn. The normal lesson actions
 // still decide whether a final transcript is a question or an answer.
-export function attachLessonSpeech(server: Server, service: Service, voice: LessonVoice) {
+export type AuthorizeSpeech = (req: IncomingMessage, id: string) => Promise<boolean>;
+export function attachLessonSpeech(server: Server, service: Service, voice: LessonVoice, authorize?: AuthorizeSpeech) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: frameBytes, perMessageDeflate: false });
-  server.on('upgrade', (req, socket, head) => {
+  server.on('upgrade', async (req, socket, head) => {
     const url = URL.parse(req.url ?? '', 'http://localhost');
     const match = url?.pathname.match(/^\/api\/lessons\/([^/]+)\/speech$/);
     const parsed = params.safeParse({ id: match?.[1], turn: url?.searchParams.get('turn'), cue: url?.searchParams.get('cue') });
@@ -62,6 +63,8 @@ export function attachLessonSpeech(server: Server, service: Service, voice: Less
       return;
     }
     const { id, turn, cue } = parsed.data;
+    if (authorize && !await authorize(req, id).catch(() => false)) { socket.destroy(); return; }
+    if (socket.destroyed) return;
     sockets.handleUpgrade(req, socket, head, client => {
       const controller = new AbortController();
       const cancel = () => controller.abort();

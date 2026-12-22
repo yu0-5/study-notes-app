@@ -1,3 +1,5 @@
+import type { CloudSession } from './services/cloudWorkspace';
+import { AccountPanel } from './features/account/AccountPanel';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import './styles/layout.css';
 import './styles/notes.css';
@@ -24,8 +26,9 @@ const ReviewPage = lazy(() => import('./components/ReviewPage'));
 const FlashcardDialog = lazy(() => import('./components/FlashcardDialog'));
 const StudyPlanPage = lazy(async () => ({ default: (await import('./components/StudyPlanPage')).StudyPlanPage }));
 
-function App() {
-  const workspace = useWorkspace();
+function App({ cloud }: { cloud?: CloudSession }) {
+  const [accountOpen, setAccountOpen] = useState(false);
+  const workspace = useWorkspace(cloud);
   const {
     documents, selectedId, selectedDocument, loadError, saveMessage, importMessage,
     isReadingFile, isSaving, pdfFiles, updatePdf, hasUnsavedChanges, hasNewDocuments,
@@ -54,7 +57,7 @@ function App() {
   const [isOrganizing, setIsOrganizing] = useState(false);
   const quiz = useQuiz(selectedId, recordAnswers);
   const generatingQuiz = Boolean(quiz.busy && !quiz.busy.grading);
-  const agentDisabled = Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz;
+  const agentDisabled = Boolean(loadError) || workspace.awaitingSync || isReadingFile || isOrganizing || generatingQuiz;
   const chat = useAgentRun(documents, selectedDocument, agentDisabled);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -80,6 +83,7 @@ function App() {
       }
       setDemoAvailable(true);
       writeSession('study-demo-mode', true);
+      clearReference();
       loadDemoDocument();
       changePanel('ai');
       setView('workspace');
@@ -123,7 +127,7 @@ function App() {
     if (await savePlan({ ...plan, units: updated })) {
       setView('plan');
     } else {
-      window.alert('本次进度未保存，原计划仍在。请检查浏览器存储空间后重试。');
+      window.alert('本次进度未保存，原计划仍在。请检查存储空间、连接和同步状态后重试。');
     }
   }
 
@@ -168,7 +172,7 @@ function App() {
         (cards.some(c => c.documentId === id) ? '该资料的闪卡和复习进度也会移除。' : '') +
         (mistakes.some(m => m.question.evidence.documentId === id) ? '该资料的错题也会移除。' : '') +
         (plan?.units.some(u => u.documentId === id) ? '该资料的计划任务也会移除。' : '') +
-        '该资料正在进行的问答会停止，未保存的笔记也会移除。删除结果需要点击保存后才会持久化。',
+        (cloud ? '该资料的研读、课堂记录和笔记将随自动同步一起删除。' : '该资料正在进行的问答会停止，未保存的笔记也会移除。删除结果需要点击保存后才会持久化。'),
     );
 
     if (!confirmed || !deleteDocument(id)) return;
@@ -209,7 +213,19 @@ function App() {
           disabled={isReadingFile || isSaving} onClick={() => setView('plan')}>计划</button>
         <button type="button" aria-current={view === 'cards' ? 'page' : undefined}
           onClick={() => setView('cards')}>复习{dueCards > 0 && <span aria-hidden="true" className="review-count">{dueCards}</span>}</button>
+        {cloud && <button className="account-trigger" type="button" onClick={() => setAccountOpen(true)}>
+          账号<span>{workspace.saveConflict ? '有冲突' : isSaving ? '同步中' : hasUnsavedChanges ? '待同步' : '历史'}</span>
+        </button>}
       </nav>
+      {cloud && accountOpen && <AccountPanel cloud={cloud} workspace={workspace} onClose={() => setAccountOpen(false)}
+        onContinue={item => {
+          setAccountOpen(false);
+          openDocument(item.documentId);
+          setIsLibraryOpen(false);
+          if (item.kind === 'lesson') navigation.continueLesson(item.id);
+          else changePanel('ai');
+          setView('workspace');
+        }} />}
       {editor && <Suspense fallback={<p role="status">正在打开制卡窗口…</p>}>
         <FlashcardDialog question={editor.question} excerpt={editor.excerpt} documents={documents} selectedId={selectedId}
           initialPage={pageNumbers[selectedId]} cards={cards} disabled={cardDisabled}
@@ -239,7 +255,7 @@ function App() {
         {view === 'home' && (
           <HomePage
             plan={plan} onPlan={() => setView('plan')}
-            documents={documents}
+            documents={workspace.recentDocuments}
             document={selectedDocument}
             request={homeRequest}
             onRequestChange={setHomeRequest}
@@ -253,9 +269,9 @@ function App() {
               setView('workspace');
             }}
             disabled={agentDisabled || chat.isReplying}
-            message={loadError || chat.sourceError || importMessage}
+            message={loadError || chat.sourceError || (workspace.awaitingSync && (saveMessage || '资料同步后即可开始研读')) || importMessage}
             onImport={handleImportDocument}
-            onLoadDemo={() => void openOfflineDemo()}
+            onLoadDemo={cloud && !cloud.demo ? undefined : () => void openOfflineDemo()}
             onOpenDocument={(id) => {
               openDocument(id);
               setIsLibraryOpen(false);
@@ -279,12 +295,12 @@ function App() {
           hidden={view !== 'workspace'}
         >
           <DocumentLibrary
-            documents={documents}
+            documents={workspace.recentDocuments}
             selectedId={selectedId}
             isOpen={isLibraryOpen}
             searchQuery={searchQuery}
             importMessage={importMessage}
-            disabled={Boolean(loadError) || isReadingFile}
+            disabled={Boolean(loadError) || isReadingFile || isSaving}
             onClose={() => setIsLibraryOpen(false)}
             onSearchChange={setSearchQuery}
             onSelect={openDocument}

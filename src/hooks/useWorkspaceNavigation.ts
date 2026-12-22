@@ -10,6 +10,7 @@ type Mark = { id: string; page: number; offset: number; length: number };
 export function useWorkspaceNavigation(documents: StudyDocument[], selectedId: string) {
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<RightPanel>('ai');
+  const [resumeId, setResumeId] = useState('');
   const [referenceId, setReferenceId] = useState('');
   const [pageNumbers, setPageNumbers] = useState<Record<string, number>>({});
   const [focus, setFocus] = useState<Mark>();
@@ -18,12 +19,13 @@ export function useWorkspaceNavigation(documents: StudyDocument[], selectedId: s
   const chosen = target?.docId === selectedId ? target.block : undefined;
 
   function changePanel(panel: RightPanel) {
-    if (panel !== 'lesson') setTarget(undefined);
+    if (panel !== 'lesson') { setTarget(undefined); setResumeId(''); }
     setActivePanel(panel);
   }
 
   function teach(block: MaterialBlock) {
     setIsLibraryOpen(false);
+    setResumeId('');
     setTarget({ docId: selectedId, block });
     changePanel('lesson');
   }
@@ -74,6 +76,7 @@ export function useWorkspaceNavigation(documents: StudyDocument[], selectedId: s
 
   function resetReader() {
     clearReference();
+    setResumeId('');
     setTarget(undefined);
   }
 
@@ -89,6 +92,7 @@ export function useWorkspaceNavigation(documents: StudyDocument[], selectedId: s
 
   return {
     isLibraryOpen, setIsLibraryOpen, activePanel, changePanel, chosen, teach,
+    resumeId, continueLesson(id: string) { setResumeId(id); changePanel('lesson'); },
     releaseTarget: () => setTarget(undefined),
     reference, focus, pageNumbers, setPage, showPage, openSource, locate,
     clearReference, resetReader, forgetDocument,

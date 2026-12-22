@@ -1,3 +1,5 @@
+import { isCloud } from '../services/apiClient';
+import { fetchOriginal } from '../services/cloudWorkspace';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist';
 import { PAGE_BREAK } from '../../shared/pdf';
@@ -83,7 +85,7 @@ export function PdfReader({ document: doc, original, actions, mark, page, onPage
     let task: PDFDocumentLoadingTask | undefined;
     async function load() {
       try {
-        const [file, { openPdf }] = await Promise.all([original ?? readPdf(doc.id), import('../services/pdfDocument')]);
+        const [file, { openPdf }] = await Promise.all([original ?? (isCloud() ? fetchOriginal(doc.id) : readPdf(doc.id)), import('../services/pdfDocument')]);
         if (!file) throw new Error('缺少 PDF 原件');
         const bytes = await file.arrayBuffer();
         if (closed) return;

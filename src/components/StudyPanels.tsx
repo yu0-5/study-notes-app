@@ -38,7 +38,7 @@ export function StudyPanels({
   } = workspace;
   const { activePanel, chosen, changePanel, releaseTarget, setIsLibraryOpen, openSource, locate } = navigation;
   const generatingQuiz = Boolean(quiz.busy && !quiz.busy.grading);
-  const disabled = Boolean(loadError) || isReadingFile || isOrganizing || generatingQuiz;
+  const disabled = Boolean(loadError) || workspace.awaitingSync || isReadingFile || isOrganizing || generatingQuiz;
   const lessonScope = selectedDocument && chosen
     ? [{ ...scopePdf(selectedDocument, { from: chosen.page, to: chosen.page }), focusBlock: chosen.id }]
     : chat.scope;
@@ -79,7 +79,7 @@ export function StudyPanels({
       onPanelChange={changePanel}
       lessonPanel={activePanel !== 'lesson' ? null : !selectedDocument ? <p>请先导入或选择一份学习资料。</p> :
         <Suspense fallback={<p role="status">正在打开课堂…</p>}>
-          <LessonPanel key={selectedId + '-' + (chosen?.id ?? '')} primaryId={selectedId} scope={lessonScope}
+          <LessonPanel key={selectedId + '-' + (chosen?.id ?? navigation.resumeId)} resumeId={navigation.resumeId} primaryId={selectedId} scope={lessonScope}
             focus={chosen} onRelease={releaseTarget} onBusy={onLessonBusy}
             onNote={text => workspace.appendNote(text).ok}
             disabled={disabled || chat.isReplying}

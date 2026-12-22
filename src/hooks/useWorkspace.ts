@@ -1,13 +1,15 @@
+import { jsonRequest } from '../services/apiClient';
+import type { CloudSession } from '../services/cloudWorkspace';
 import type { Flashcard } from '../../shared/cards';
 import { mistakeKey, recordMistakes, type Choice, type SolvedQuestion } from '../../shared/quiz';
 import type { StudyPlan } from '../../shared/plan';
 import { removePlanSource } from '../utils/planBuilder';
 import { updatePdfPage, type PdfUpdate } from '../utils/pdfReview';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { DocumentImportResult, StudyDocument } from '../types/document';
 import { demoDocuments } from '../data/demoDocuments';
 import {
-  loadWorkspace,
+  loadWorkspace, type WorkspaceLoadResult,
   WORKSPACE_STORAGE_KEY,
   workspaceChangedSince,
 } from '../services/workspaceStorage';
@@ -28,8 +30,9 @@ function serializeNotes(notes: Record<string, string>): string {
   return JSON.stringify(normalizedNotes);
 }
 
-export function useWorkspace() {
-  const [loadResult] = useState(loadWorkspace);
+export function useWorkspace(cloud?: CloudSession) {
+  const [loadResult] = useState<WorkspaceLoadResult>(() => cloud
+    ? { ...cloud.initial, error: '' } : loadWorkspace());
   // 记录本标签页读取时的修订号；保存前比较，避免旧快照覆盖其他标签页的新内容。
   const revision = useRef(loadResult.revision);
 
@@ -70,12 +73,13 @@ export function useWorkspace() {
 
   // 读取失败与保存冲突分开：冲突不阻断预览、编辑和导出，只阻止覆盖存档。
   const loadError = loadResult.error;
-  const saveConflict = conflict ? WORKSPACE_CONFLICT_MESSAGE : '';
+  const saveConflict = conflict ? (cloud ? '其他设备已更新，已保留本页修改。请打开账号面板处理冲突。' : WORKSPACE_CONFLICT_MESSAGE) : '';
   const selectedDocument = documents.find((doc) => doc.id === selectedId);
   const note = notesById[selectedId] ?? '';
 
   // 其他标签页保存成功时会触发 storage 事件；只提示，不自动覆盖本页未保存的修改。
   useEffect(() => {
+    if (cloud) return;
     function handleStorage(event: StorageEvent) {
       if (event.storageArea === localStorage && event.key === WORKSPACE_STORAGE_KEY &&
         workspaceChangedSince(revision.current)) {
@@ -84,7 +88,7 @@ export function useWorkspace() {
     }
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+  }, [cloud]);
 
   // 记住当前打开的资料，刷新后回到同一份，而不是总是回到列表第一份。
   useEffect(() => { writeSession('study-selected-document', selectedId); }, [selectedId]);
@@ -100,7 +104,24 @@ export function useWorkspace() {
   const hasUnsavedChanges = !loadResult.error &&
     (mistakesDirty || hasUnsavedDocuments || noteSnapshot !== savedSnapshot.noteSnapshot);
 
+
+  const [recent, setRecent] = useState(() => {
+    const ids = cloud?.recent ?? readSession<unknown>('study-recent');
+    return Array.isArray(ids) ? [...new Set(ids.filter((id): id is string => typeof id === 'string'))].slice(0, 30) : [];
+  });
+  const recentDocuments = useMemo(() => {
+    const byId = new Map(documents.map(d => [d.id, d]));
+    return [...recent.flatMap(id => byId.get(id) ?? []), ...documents.filter(d => !recent.includes(d.id))];
+  }, [documents, recent]);
+
+  function markRead(id: string) {
+    setRecent(previous => [id, ...previous.filter(i => i !== id)].slice(0, 30));
+    if (cloud && !hasNewDocuments) void jsonRequest('/api/workspace/recent/' + encodeURIComponent(id), 'POST').catch(() => {});
+  }
+  useEffect(() => { writeSession('study-recent', recent); }, [recent]);
+
   function selectDocument(id: string) {
+    markRead(id);
     setSelectedId(id);
   }
 
@@ -108,8 +129,10 @@ export function useWorkspace() {
     if (loadResult.error || saving.current || isReadingFile) return;
     const demo = documents.find(d => d.id === demoDocuments[0].id) ?? demoDocuments[0];
     if (!documents.some(d => d.id === demo.id)) setDocuments(previous => [demo, ...previous]);
+    if (documents.some(d => d.id === demo.id)) markRead(demo.id);
+    else setRecent(prev => [demo.id, ...prev.filter(id => id !== demo.id)].slice(0, 30));
     setSelectedId(demo.id);
-    setImportMessage('已载入演示讲义；研读完成后会保存到当前浏览器');
+    setImportMessage(cloud ? '已载入演示讲义，稍后自动同步' : '已载入演示讲义；研读完成后会保存到当前浏览器');
     setSaveMessage('');
   }
 
@@ -143,6 +166,7 @@ export function useWorkspace() {
         setPdfFiles(previous => new Map(previous).set(newDocument.id, file));
       }
       setDocuments((previous) => [newDocument, ...previous]);
+      setRecent(prev => [newDocument.id, ...prev.filter(id => id !== newDocument.id)].slice(0, 30));
       setSelectedId(newDocument.id);
       setSaveMessage('');
       setImportMessage(`已导入:${newDocument.title}`);
@@ -190,6 +214,7 @@ export function useWorkspace() {
     const remainingDocuments = documents.filter((doc) => doc.id !== id);
 
     setDocuments(remainingDocuments);
+    setRecent(prev => prev.filter(key => key !== id));
     setMistakes(previous => previous.filter(m => m.question.evidence.documentId !== id));
     setCards(previous => previous.filter(card => card.documentId !== id));
     setPlan(previous => removePlanSource(previous, id));
@@ -231,7 +256,9 @@ export function useWorkspace() {
     saving.current = true;
     setIsSaving(true);
     try {
+      const notesOnly = cloud && !hasUnsavedDocuments && !mistakesDirty && nextPlan === plan && nextCards === cards && noteSnapshot !== savedSnapshot.noteSnapshot;
       const result = await commitWorkspace({
+        previousNotes: notesOnly ? JSON.parse(savedSnapshot.noteSnapshot) : undefined,
         revision: revision.current, documents, notes: notesById, plan: nextPlan,
         mistakes, cards: nextCards, pdfFiles, savedPdfIds: savedPdfIds.current,
       }, (nextRevision, ids) => {
@@ -242,8 +269,11 @@ export function useWorkspace() {
         setPlan(nextPlan);
         setPlanWarning(undefined);
         setSavedSnapshot({ documentSnapshot, noteSnapshot, mistakeSnapshot });
-        setSaveMessage(mistakesDirty ? '资料、笔记与错题已保存到当前浏览器' : '全部笔记已保存到当前浏览器');
-      });
+        if (cloud && hasNewDocuments && recent[0]) {
+          void jsonRequest('/api/workspace/recent/' + encodeURIComponent(recent[0]), 'POST').catch(() => {});
+        }
+        setSaveMessage(cloud ? '已同步到账号' : mistakesDirty ? '资料、笔记与错题已保存到当前浏览器' : '全部笔记已保存到当前浏览器');
+      }, Boolean(cloud));
       if (result === 'conflict') {
         setConflict(true);
         return false;
@@ -251,11 +281,16 @@ export function useWorkspace() {
       if (result === 'cleanup-failed') setSaveMessage('资料和笔记已保存，旧 PDF 缓存清理失败');
       return true;
     } catch (error) {
-      if (workspaceChangedSince(revision.current)) {
+      if (!cloud && workspaceChangedSince(revision.current)) {
         setConflict(true);
       } else {
-        console.error('保存笔记失败', error);
-        setSaveMessage('保存失败，修改仍保留在当前页面，可导出草稿后重试');
+        if (cloud) {
+          const message = error instanceof Error && !(error instanceof TypeError) ? error.message : '暂时无法连接账号服务';
+          setSaveMessage(message + '。修改仍在本页，可在账号面板下载草稿或重试。');
+        } else {
+          console.error('保存笔记失败', error);
+          setSaveMessage('保存失败，修改仍保留在当前页面，可导出草稿后重试');
+        }
       }
       return false;
     } finally {
@@ -264,6 +299,19 @@ export function useWorkspace() {
     }
   }
 
+  // 每次编辑后等待暂停输入。失败时不循环重试，保留手动保存和导出入口。
+  const attempted = useRef<{ documents: StudyDocument[]; notes: typeof notesById; mistakes: typeof mistakes } | null>(null);
+  const autoSave = useEffectEvent(() => { void persist(plan); });
+  useEffect(() => {
+    if (!cloud || !hasUnsavedChanges || conflict || isReadingFile || isSaving) return;
+    const last = attempted.current;
+    if (last?.documents === documents && last.notes === notesById && last.mistakes === mistakes) return;
+    const timer = window.setTimeout(() => {
+      attempted.current = { documents, notes: notesById, mistakes };
+      autoSave();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [cloud, hasUnsavedChanges, conflict, isReadingFile, isSaving, documents, notesById, mistakes]);
   useEffect(() => {
     if (!hasUnsavedChanges) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -272,7 +320,7 @@ export function useWorkspace() {
   }, [hasUnsavedChanges]);
 
   return {
-    documents,
+    documents, recentDocuments, awaitingSync: Boolean(cloud && hasNewDocuments),
     selectedId,
     notesById,
     selectedDocument,

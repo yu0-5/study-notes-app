@@ -10,7 +10,7 @@ import type { StudyDocument } from '../types/document';
 export const WORKSPACE_STORAGE_KEY = 'study-workspace-v1';
 const LEGACY_NOTES_STORAGE_KEY = 'study-notes';
 
-type WorkspaceLoadResult = {
+export type WorkspaceLoadResult = {
   cards?: Flashcard[];
   cardWarning?: string;
   mistakes?: Mistake[];
@@ -84,10 +84,11 @@ function loadNotes(): NotesLoadResult {
   }
 }
 
-export function loadWorkspace(): WorkspaceLoadResult {
-  const revision = workspaceRevision(localStorage.getItem(WORKSPACE_STORAGE_KEY));
+export function loadWorkspace(forMigration = false): WorkspaceLoadResult {
+  let revision = 0;
   try {
     const savedContent = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    revision = workspaceRevision(savedContent);
 
     if (savedContent === null) {
       const oldResult = loadNotes();
@@ -145,6 +146,15 @@ export function loadWorkspace(): WorkspaceLoadResult {
 
   })
 );
+    if (forMigration) {
+      for (const [index, doc] of savedDocuments.entries()) {
+        const raw = parsed.documents[index];
+        if ((raw.pdfLayout !== undefined && !doc.pdfLayout) || (raw.pdfReview !== undefined && !doc.pdfReview)
+          || (raw.pdfVerified !== undefined && (!doc.pdfVerified || raw.pdfVerified.length !== doc.pdfVerified.length))) {
+          throw new Error('PDF 校对信息损坏');
+        }
+      }
+    }
     const ids = savedDocuments.map((doc) => doc.id);
 
     if (new Set(ids).size !== ids.length) {

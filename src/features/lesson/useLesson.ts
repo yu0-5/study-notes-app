@@ -3,7 +3,7 @@ import type { AgentRunRequest } from '../../../shared/agent';
 import { useEffect, useRef, useState } from 'react';
 import type { LessonAction, LessonCue, LessonSnapshot } from '../../../shared/lesson';
 import { createAgentInput, type ScopedDocument } from '../../utils/agentInput';
-import { lessonAction, lessonAudio, streamTranscript, startLesson } from './lessonApi';
+import { lessonAction, lessonAudio, streamTranscript, startLesson, reopenLesson } from './lessonApi';
 import { createLessonPlayer, isPlaybackEcho, startLessonMic } from './lessonMedia';
 
 type Speech = {
@@ -156,17 +156,19 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
     }
   }
 
-  async function begin(goal: string) {
-    if (request.current || !goal.trim()) return false;
+  async function begin(goal: string, resumeId?: string) {
+    if (request.current || (!resumeId && !goal.trim())) return false;
     const task = { controller: new AbortController(), type: 'start' as const };
     request.current = task;
     setBusy('start');
     setError('');
     setUtterance('');
     try {
-      const input = await createAgentInput(primaryId, scope, goal, []);
+      const saved = resumeId ? await reopenLesson(resumeId, task.controller.signal) : undefined;
+      const input = saved?.input ?? await createAgentInput(primaryId, scope, goal, []);
+      if (input.primaryDocumentId !== primaryId) throw new Error('课堂资料与当前资料不匹配');
       task.controller.signal.throwIfAborted();
-      const next = await startLesson(input, task.controller.signal);
+      const next = saved?.lesson ?? await startLesson(input, task.controller.signal);
       if (request.current !== task || task.controller.signal.aborted) return false;
       setPresented([]);
       setDisplayed(null);

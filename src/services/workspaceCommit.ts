@@ -1,3 +1,5 @@
+import { putWorkspace } from './cloudWorkspace';
+import { jsonRequest, VersionConflict } from './apiClient';
 import type { Flashcard } from '../../shared/cards';
 import type { StudyPlan } from '../../shared/plan';
 import type { Mistake } from '../../shared/quiz';
@@ -28,6 +30,7 @@ function withWorkspaceWriteLock<T>(operation: () => Promise<T>): Promise<T> {
 }
 
 type Snapshot = {
+  previousNotes?: Record<string, string>;
   revision: number;
   documents: StudyDocument[];
   notes: Record<string, string>;
@@ -59,7 +62,9 @@ async function rollbackPdfs(added: Map<string, Blob>) {
 export function commitWorkspace(
   snapshot: Snapshot,
   onCommitted: (revision: number, pdfIds: Set<string>) => void,
+  cloud = false,
 ) {
+  if (cloud) return saveAccount(snapshot, onCommitted);
   return withWorkspaceWriteLock(async () => {
     const { revision, documents, notes, plan, mistakes, cards, pdfFiles, savedPdfIds } = snapshot;
     if (workspaceChangedSince(revision)) return 'conflict';
@@ -90,4 +95,22 @@ export function commitWorkspace(
     }
     return 'saved';
   });
+}
+
+async function saveAccount(snapshot: Snapshot, commit: (revision: number, pdfIds: Set<string>) => void) {
+  const { revision, documents, notes, plan, mistakes, cards, pdfFiles, savedPdfIds } = snapshot;
+  const files = new Map([...pdfFiles].filter(([id]) => !savedPdfIds.has(id)));
+  try {
+    const before = snapshot.previousNotes;
+    const result = before
+      ? await jsonRequest<{ revision: number }>('/api/workspace/notes', 'PATCH', {
+          revision, notes: Object.fromEntries(Object.entries(notes).filter(([id, value]) => (before[id] ?? '') !== value)),
+        })
+      : await putWorkspace({ revision, documents, notes, plan, mistakes, cards }, files);
+    commit(result.revision, new Set(documents.filter(d => d.format === 'pdf').map(d => d.id)));
+    return 'saved';
+  } catch (error) {
+    if (error instanceof VersionConflict) return 'conflict';
+    throw error;
+  }
 }

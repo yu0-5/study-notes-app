@@ -1,0 +1,1 @@
+ALTER TABLE "Workspace" ADD COLUMN "recent" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];

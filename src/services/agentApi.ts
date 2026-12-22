@@ -1,3 +1,4 @@
+import { apiFetch } from './apiClient.js';
 import { studyPlan } from '../../shared/studyPlan.js';
 import { verifyEvidence } from '../utils/verifyEvidence.js';
 import { agentEventSchema, type Evidence, type AgentEvent, type AgentRunRequest, type StudyReport } from '../../shared/agent.js';
@@ -8,7 +9,7 @@ export async function streamAgent(input: AgentRunRequest, signal: AbortSignal, o
     verifyEvidence(input, e);
   }
   const combined = AbortSignal.any([signal, AbortSignal.timeout(studyPlan(input).totalMs + 10000)]);
-  const response = await fetch('/api/agent/runs/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: combined });
+  const response = await apiFetch('/api/agent/runs/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: combined });
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
     const message = body && typeof body === 'object' && 'message' in body && typeof body.message === 'string' ? body.message : `研读失败，HTTP ${response.status}`;

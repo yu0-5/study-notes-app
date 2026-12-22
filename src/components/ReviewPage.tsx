@@ -1,3 +1,4 @@
+import { isCloud } from '../services/apiClient';
 import { useEffect, useRef, useState } from 'react';
 import { dueAt, type Flashcard } from '../../shared/cards';
 import type { StudyDocument } from '../types/document';
@@ -103,7 +104,7 @@ export default function ReviewPage({ cards, now, documents, disabled, warning, h
     if (hasChanges && !window.confirm('本次操作将一并保存工作台中的其他修改，继续吗？')) return;
     const changed = remove ? cards.filter(c => c.id !== item.id) : cards.map(c => c.id === item.id ? item : c);
     if (!await onSave(changed)) {
-      setError('保存失败，复习进度未变。请检查浏览器存储空间后重试。');
+      setError('保存失败，复习进度未变。请检查存储空间、连接和同步状态后重试。');
       return;
     }
     setError('');
@@ -129,7 +130,7 @@ export default function ReviewPage({ cards, now, documents, disabled, warning, h
       </div>
       {warning && <p role="alert">{warning}</p>}
       {error && <p role="alert">{error}</p>}
-      <p role="status">{message || '复习进度保存在当前浏览器。'}</p>
+      <p role="status">{message || (isCloud() ? '复习进度随账号同步。' : '复习进度保存在当前浏览器。')}</p>
       {library && scoped.length ? <section className="plan-card card-library">
         {scoped.map(card => <details key={card.id}>
           <summary>{card.front}<small>{!card.schedule ? '新卡' : dueAt(card) <= now ? '已到期' : display(dueAt(card))}</small></summary>

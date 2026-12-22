@@ -14,6 +14,7 @@ type Operation = { controller: AbortController; id: string; result: Promise<Less
 type Session = {
   id: string;
   corpus: Corpus;
+  input: AgentRunRequest;
   lesson: LessonState;
   revision: number;
   touched: number;
@@ -71,7 +72,7 @@ export function createLessonService(model: LessonModel, acquire: () => (() => vo
     return lesson;
   }
 
-  async function start(input: AgentRunRequest, signal: AbortSignal) {
+  async function start(input: AgentRunRequest, signal: AbortSignal, restored?: LessonState) {
     for (const [id, session] of sessions) {
       if (Date.now() - session.touched > lifetime || session.lesson.phase === 'stopped') {
         session.pending?.controller.abort();
@@ -88,11 +89,14 @@ export function createLessonService(model: LessonModel, acquire: () => (() => vo
     let corpus;
     try { corpus = createCorpus(input.documents); }
     catch (error) { throw new LessonHttpError(400, error instanceof Error ? error.message : '资料校验失败'); }
-    const session: Session = { id: randomUUID(), corpus, lesson: initialLesson(input.goal, input.primaryDocumentId),
+    const session: Session = { id: randomUUID(), input, corpus, lesson: initialLesson(input.goal, input.primaryDocumentId),
       revision: 1, touched: Date.now(), actions: new Set(), media: {} };
     opening++;
     try {
-      session.lesson = await invoke(session, { type: 'prepare' }, signal);
+      if (restored) {
+        for (const evidence of restored.evidence) corpus.read.set(evidence.evidenceId, evidence);
+        session.lesson = restored;
+      } else session.lesson = await invoke(session, { type: 'prepare' }, signal);
       session.touched = Date.now();
       sessions.set(session.id, session);
       return snapshot(session);
@@ -162,5 +166,9 @@ export function createLessonService(model: LessonModel, acquire: () => (() => vo
       if (session.media[mode] === controller) delete session.media[mode];
     }
   }
-  return { start, send, media, read: (id: string) => snapshot(lookup(id)) };
+  function checkpoint(id: string) {
+    const { input, lesson, revision } = lookup(id);
+    return { input, lesson, revision };
+  }
+  return { start, send, media, checkpoint, read: (id: string) => snapshot(lookup(id)) };
 }

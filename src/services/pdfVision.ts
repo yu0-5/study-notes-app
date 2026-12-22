@@ -1,3 +1,4 @@
+import { apiFetch } from './apiClient';
 import { regionSchema, type Region } from '../../shared/blocks';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { imageByteLimit, transcriptionSchema, reviewText } from '../../shared/vision';
@@ -34,7 +35,7 @@ export async function renderPageImage(pdf: PDFDocumentProxy, n: number, signal: 
 export async function recognizePage(pdf: PDFDocumentProxy, n: number, signal: AbortSignal, region?: Region): Promise<PdfReview[number]> {
   const image = await renderPageImage(pdf, n, signal, region);
   signal.throwIfAborted();
-  const response = await fetch('/api/pdf/recognize', { method: 'POST', body: image, signal });
+  const response = await apiFetch('/api/pdf/recognize', { method: 'POST', body: image, signal });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const message = typeof data?.message === 'string' ? data.message : '识别服务不可用，请检查后端连接';

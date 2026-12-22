@@ -4,6 +4,17 @@ import { loadWorkspace, saveWorkspace, workspaceChangedSince, workspaceRevision 
 beforeEach(() => { localStorage.clear(); });
 afterEach(() => { localStorage.clear(); });
 
+it('本地仍可读取正文，迁移时阻止静默丢弃损坏的 PDF 校对信息', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const saved = JSON.stringify({ documents: [
+    { id: 'paper', format: 'pdf', title: '合成讲义', content: '正文', pdfReview: '损坏' },
+  ], notes: {} });
+  localStorage.setItem('study-workspace-v1', saved);
+  expect(loadWorkspace().documents[0].content).toBe('正文');
+  expect(loadWorkspace(true).error).not.toBe('');
+  expect(localStorage.getItem('study-workspace-v1')).toBe(saved);
+});
+
 it('读取旧版笔记，兼容缺少 format 或带旧 projectId 的资料', () => {
   localStorage.setItem('study-notes', JSON.stringify({ 'doc-1': '旧笔记' }));
   expect(loadWorkspace().notes['doc-1']).toBe('旧笔记');

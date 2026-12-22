@@ -1,3 +1,4 @@
+import { apiFetch } from '../services/apiClient';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cardFaces, cardKey, flashcardSchema, type Flashcard } from '../../shared/cards';
 import { letters, type SolvedQuestion } from '../../shared/quiz';
@@ -64,7 +65,7 @@ export default function FlashcardDialog({ question, excerpt, documents, selected
     active.current = controller;
     setPending(true); setError('');
     try {
-      const response = await fetch('/api/cards/suggest', {
+      const response = await apiFetch('/api/cards/suggest', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ quote: quote.trim() }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(65000)]),
@@ -87,7 +88,7 @@ export default function FlashcardDialog({ question, excerpt, documents, selected
     const result = flashcardSchema.safeParse({ ...draft, id: crypto.randomUUID() });
     if (!validQuote || !result.success || duplicate || pending || disabled) return;
     if (await onSave([...cards, result.data])) onClose();
-    else setError('保存失败，草稿仍在，请检查浏览器存储空间后重试。');
+    else setError('保存失败，草稿仍在，请检查存储空间、连接和同步状态后重试。');
   }
 
   return <dialog className="card-dialog" ref={dialog} aria-labelledby="card-title"

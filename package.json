@@ -20,10 +20,18 @@
     "check:ols": "tsx scripts/checkOls.mjs",
     "check:demo": "tsx scripts/checkDemoModel.ts",
     "check:demo:http": "tsx scripts/checkDemoHttp.ts",
-    "check": "npm run lint && npm test && npm run build"
+    "check": "npm run lint && npm test && npm run build",
+    "db:local": "node scripts/database.mjs",
+    "db:stop": "node scripts/database.mjs --stop",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "dev:cloud": "node scripts/database.mjs --start",
+    "precheck:cloud": "npm run build",
+    "check:cloud": "node scripts/database.mjs --test"
   },
   "dependencies": {
     "@langchain/langgraph": "1.8.1",
+    "@prisma/client": "6.19.2",
     "express": "^5.3.0",
     "katex": "^0.16.47",
     "pdfjs-dist": "^6.5.438",
@@ -53,6 +61,7 @@
     "globals": "^17.13.0",
     "jsdom": "^31.0.1",
     "playwright-core": "^1.66.1",
+    "prisma": "6.19.2",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.71.2",
