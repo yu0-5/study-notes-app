@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createCorpus, hashDocument } from '../agent/corpus.js';
 import { expect, it } from 'vitest';
-import { formulaPlan, parseLessonArguments } from './model.js';
+import { checkedFollowUp, formulaPlan, parseLessonArguments } from './model.js';
 
 it('定向推导复用唯一的原式证据，拒绝缺步骤和错误转义', () => {
   const text = '$\\hat\\beta=x_i$';
@@ -15,6 +15,21 @@ it('定向推导复用唯一的原式证据，拒绝缺步骤和错误转义', (
   expect(plan.segments.every(s=>s.citations[0].quote === text)).toBe(true);
   expect(() => formulaPlan({...outline,steps:[]}, source)).toThrow();
   expect(() => formulaPlan({...outline,steps:[...steps,{latex:'\beta',reason:'丢失反斜杠'}]},source)).toThrow();
+});
+
+it('补讲后的新题过长时沿用原题复查，不接受超长引文编号或损坏反馈', () => {
+  const previous = { question: '为什么状态不能各存一份？', criterion: '说明状态同步问题' };
+  const grade = { verdict: 'needs_practice',
+    feedback: { title: '再想一想', narration: '重复保存会导致状态不同步。', board: [], citations: [] },
+    nextCheck: { prompt: '题'.repeat(221), criterion: '说明单一数据源' } };
+  const retry = checkedFollowUp(grade, previous);
+  expect(retry.nextCheck).toEqual({ prompt: previous.question, criterion: previous.criterion });
+  expect(retry.feedback).toEqual(grade.feedback);
+  const valid = { ...grade, nextCheck: { ...grade.nextCheck, prompt: '另一道题' } };
+  expect(checkedFollowUp(valid, previous)).toEqual(valid);
+  expect(() => checkedFollowUp({ ...grade, feedback: { ...grade.feedback, narration: '' } }, previous)).toThrow();
+  expect(() => checkedFollowUp({ ...grade, feedback: { ...grade.feedback,
+    citations: [{ evidenceId: 'x'.repeat(221), quote: '状态同步' }] } }, previous)).toThrow();
 });
 
 it('仅容忍一个多余右括号，拒绝截断、拼接或其它尾随内容', () => {

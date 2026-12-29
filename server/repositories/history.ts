@@ -42,6 +42,20 @@ export function createHistory(db: PrismaClient) {
     });
     res.json({ items: rows.slice(0, 50), more: rows.length > 50 });
   });
+  router.get('/api/history/unfinished', async (_req, res) => {
+    // 首页只需要一个续学入口，不把整份课堂快照发给浏览器。
+    const item = await db.history.findFirst({
+      where: { userId: res.locals.userId, kind: 'lesson' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, documentId: true, title: true },
+    });
+    // 恢复会生成一条新课堂记录。上一次已结课时不要再次推荐其旧进度。
+    const unfinished = item && await db.history.findFirst({
+      where: { userId: res.locals.userId, id: item.id, data: { path: ['lesson', 'phase'], not: 'completed' } },
+      select: { id: true },
+    });
+    res.json({ item: unfinished ? item : null });
+  });
   router.get('/api/history/:id', async (req, res) => {
     if (!z.uuid().safeParse(req.params.id).success) { res.sendStatus(404); return; }
     const row = await db.history.findFirst({ where: { userId: res.locals.userId, id: req.params.id } });

@@ -150,6 +150,12 @@ try {
   await visible(board + ' ol .katex');
   await visible('.material-hit');
   const derivation = await page.locator(board).innerText();
+  if (!live) {
+    await page.getByRole('tab', { name: '我的笔记' }).click();
+    await page.getByRole('tab', { name: '互动讲解' }).click();
+    await button(main).waitFor();
+    assert.equal(await page.locator(board).innerText(), derivation);
+  }
   console.log('derivation steps', await page.locator(board + ' ol li').count(),
     'normal equation or derivative', /正规方程|一阶|求导|梯度|正交|法方程|偏导/.test(derivation));
   assert.equal(await page.locator(board + ' .katex-error').count(), 0);
@@ -184,6 +190,17 @@ try {
   await click(feedback);
   await button('提交答案').waitFor();
   console.log('interruption, reply, resume, remediation and second question passed');
+  if (!live) {
+    await click('跳过检查');
+    await click('再练几题');
+    await button('生成练习').waitFor();
+    assert((await page.getByLabel('考查重点（可选）').inputValue()).trim().length > 0);
+    assert.equal(await page.getByLabel('起始页').last().inputValue(), '2');
+    assert.equal(await page.getByLabel('结束页').last().inputValue(), '2');
+    await click('返回讲解');
+    await button('再练几题').waitFor();
+    console.log('PASS classroom to optional practice with original page, topic and return');
+  }
   await checkSave();
   await page.reload();
   await page.getByRole('tab',{name:'我的笔记'}).click();

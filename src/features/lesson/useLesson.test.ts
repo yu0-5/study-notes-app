@@ -11,6 +11,110 @@ vi.mock('./lessonMedia', () => ({
   startLessonMic: vi.fn(), createLessonPlayer: vi.fn(), isPlaybackEcho: () => false,
 }));
 
+function teaching() {
+  const lesson: LessonSnapshot = {
+    lessonId: crypto.randomUUID(), title: 'OLS', phase: 'presenting', step: 1, total: 3, turn: 1, revision: 2,
+    voice: 'demo', limitations: [], question: null, outcome: null, latestAnswer: null, lastPlayedId: 'one',
+    cue: { id: 'two', kind: 'main', title: '推导', narration: '求导', citations: [], board: [{ kind: 'note', id: 'b', label: '推导' }] },
+  };
+  vi.mocked(startLesson).mockResolvedValue(lesson);
+  vi.mocked(lessonAction).mockResolvedValue({ ...lesson, phase: 'stopped', revision: 3, cue: null });
+  const play = vi.fn<ReturnType<typeof createLessonPlayer>['play']>().mockResolvedValue(undefined);
+  const player = { context: { resume: async () => {} } as AudioContext, close: vi.fn(), stop: vi.fn(), play };
+  vi.mocked(createLessonPlayer).mockReturnValue(player);
+  const hook = renderHook((visible: boolean) => useLesson('ols', [], visible), { initialProps: true });
+  return { ...hook, lesson, player };
+}
+
+it('切到笔记立即停声并关闭麦克风，返回课堂仍是同一段，显式续播之前不推进', async () => {
+  const { result, rerender, lesson, player, unmount } = teaching();
+  await act(async () => { await result.current.begin('原理'); await result.current.toggleAudio(); await result.current.toggleMic(); });
+  const [, signal, mic] = vi.mocked(startLessonMic).mock.calls[0];
+  const [, start, end] = player.play.mock.calls[0];
+  act(start);
+  expect(result.current.playback).toBe('playing');
+  rerender(false);
+  expect(player.stop).toHaveBeenCalled();
+  expect(signal.aborted).toBe(true);
+  expect(result.current.micState).toBe('off');
+  expect(result.current.playback).toBe('idle');
+  expect(result.current.audioEnabled).toBe(false);
+  expect(mic.start()).toBe(false);
+  rerender(true);
+  act(() => { start(); end(); });
+  expect(result.current.lesson).toEqual(lesson);
+  expect(result.current.displayed).toEqual(lesson.cue);
+  expect(result.current.audioPaused).toBe(true);
+  expect(lessonAction).not.toHaveBeenCalled();
+  expect(player.play).toHaveBeenCalledTimes(1);
+  await act(async () => { await result.current.toggleAudio(); });
+  expect(player.play).toHaveBeenCalledTimes(2);
+  expect(player.play.mock.calls[1][3]).toBe(player.play.mock.calls[0][3]);
+  act(() => { player.play.mock.calls[1][1](); end(); });
+  expect(result.current.presented).toHaveLength(1);
+  expect(lessonAction).not.toHaveBeenCalled();
+  unmount();
+});
+
+it('切走时保留已提交的文字插话，后台回复不播放也不覆盖板书，返回后显示答疑', async () => {
+  const { result, rerender, lesson, player, unmount } = teaching();
+  const paused: LessonSnapshot = { ...lesson, phase: 'listening', revision: 3, turn: 2 };
+  const reply: LessonSnapshot = { ...lesson, phase: 'explaining', revision: 4, turn: 3,
+    cue: { id: 'reply-3', kind: 'reply', title: '答疑', narration: '因为是最小值', citations: [], board: [] } };
+  let finish!: (value: LessonSnapshot) => void;
+  const pending = new Promise<LessonSnapshot>(resolve => { finish = resolve; });
+  vi.mocked(lessonAction).mockResolvedValueOnce(paused).mockReturnValueOnce(pending);
+  await act(async () => { await result.current.begin('原理'); await result.current.toggleAudio(); });
+  await act(async () => { void result.current.sendText('为什么求导？', false); });
+  expect(result.current.busy).toBe('ask');
+  rerender(false);
+  await act(async () => { finish(reply); });
+  expect(result.current.displayed).toEqual(lesson.cue);
+  rerender(true);
+  expect(result.current.displayed).toEqual(reply.cue);
+  expect(result.current.utterance).toBe('为什么求导？');
+  expect(player.play).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(lessonAction).mock.calls.map(call => call[1].type)).toEqual(['interrupt', 'ask']);
+  unmount();
+});
+
+it('开启声音的权限检查迟到时，不会在页面切回后偷偷播放', async () => {
+  const { result, rerender, player, unmount } = teaching();
+  let finish!: () => void;
+  player.context.resume = () => new Promise(resolve => { finish = resolve; });
+  await act(async () => { await result.current.begin('原理'); void result.current.toggleAudio(); });
+  rerender(false);
+  rerender(true);
+  await act(async () => finish());
+  expect(player.play).not.toHaveBeenCalled();
+  expect(result.current.audioEnabled).toBe(false);
+  unmount();
+});
+
+it('隐藏页面期间关闭进行中的语音识别，提示未提交并忽略过期转写', async () => {
+  const { result, lesson, unmount } = teaching();
+  vi.mocked(lessonAction).mockResolvedValueOnce({ ...lesson, phase: 'listening', turn: 2, revision: 3 });
+  let finish!: (text: string) => void;
+  vi.mocked(streamTranscript).mockReturnValueOnce({
+    result: new Promise(resolve => { finish = resolve; }), write: vi.fn(), finish: vi.fn(),
+  });
+  await act(async () => { await result.current.begin('原理'); await result.current.toggleMic(); });
+  const mic = vi.mocked(startLessonMic).mock.calls[0][2];
+  await act(async () => { mic.start(); mic.end(); });
+  const [, signal] = vi.mocked(streamTranscript).mock.calls[0];
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  expect(signal.aborted).toBe(true);
+  expect(result.current.error).toContain('没有提交');
+  visibility.mockReturnValue('visible');
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+  await act(async () => finish('旧的追问'));
+  expect(result.current.micState).toBe('off');
+  expect(result.current.lesson?.phase).toBe('listening');
+  expect(lessonAction).toHaveBeenCalledTimes(1);
+  unmount();
+});
+
 it('等待打断确认时，迟到的音频开始和结束回调不能更新板书或推进课堂', async () => {
   const first: LessonSnapshot = {
     lessonId:crypto.randomUUID(), title:'OLS', phase:'presenting', step:0, total:3, turn:1, revision:1,

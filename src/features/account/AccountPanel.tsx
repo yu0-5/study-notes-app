@@ -1,22 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import type { HistoryItem } from '../../../shared/workspace';
-import type { StudyReport } from '../../../shared/agent';
-import type { LessonCue } from '../../../shared/lesson';
-import { MarkdownPreview } from '../../components/MarkdownPreview';
 import { clearAccountSession, jsonRequest } from '../../services/apiClient';
 import { importLocalWorkspace, type CloudSession } from '../../services/cloudWorkspace';
 import type { Workspace } from '../../hooks/useWorkspace';
 
-type Summary = { segments: LessonCue[]; history: { question: string; answer: string }[]; phase: string; step: number };
-type Page = { items: HistoryItem[]; more: boolean };
-
-export function AccountPanel({ cloud, workspace, onContinue, onClose }: {
+export function AccountPanel({ cloud, workspace, onHistory, onClose }: {
   cloud: CloudSession; workspace: Workspace;
-  onContinue: (item: HistoryItem) => void; onClose: () => void;
+  onHistory?: () => void; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [page, setPage] = useState<Page>({ items: [], more: false });
-  const [detail, setDetail] = useState<{ item: HistoryItem; data: StudyReport | Summary }>();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const { hasUnsavedChanges, isSaving, isReadingFile, saveConflict, documents } = workspace;
@@ -25,10 +16,7 @@ export function AccountPanel({ cloud, workspace, onContinue, onClose }: {
   useEffect(() => {
     const node = dialog.current!;
     node.showModal();
-    let active = true;
-    void jsonRequest<Page>('/api/history').then(data => { if (active) setPage(data); })
-      .catch(() => { if (active) setMessage('读取历史记录失败，请重试'); });
-    return () => { active = false; node.close(); };
+    return () => node.close();
   }, []);
   async function perform(action: () => Promise<void>) {
     setBusy(true);
@@ -49,8 +37,7 @@ export function AccountPanel({ cloud, workspace, onContinue, onClose }: {
     link.href = url; link.download = 'StudyNotes-本页草稿.json'; link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  const current = detail && documents.find(d => d.id === detail.item.documentId);
-  return <dialog className="account-panel" aria-label="账号与学习记录" ref={dialog} onCancel={onClose}>
+  return <dialog className="account-panel" aria-label="账号与同步" ref={dialog} onCancel={onClose}>
     <header>
       <strong>{cloud.user.email}</strong>
       <button onClick={onClose}>关闭</button>
@@ -66,48 +53,17 @@ export function AccountPanel({ cloud, workspace, onContinue, onClose }: {
       <button onClick={backup}>下载本页草稿</button>
     </section>}
     {message && <p role="alert">{message}</p>}
-    {detail ? <article>
-      <button onClick={() => setDetail(undefined)}>返回历史</button>
-      <h2>{detail.item.title}</h2><p>{detail.item.goal}</p>
-      {'sections' in detail.data ? <>
-        {detail.data.sections.map(s => <section key={s.id}>
-          <h3>{s.title}</h3><MarkdownPreview content={s.markdown} />
-          {s.citations.map((c, i) => <blockquote key={i}>{c.evidence.title} {c.evidence.page && '第 ' + c.evidence.page + ' 页'} {c.quote}</blockquote>)}
-        </section>)}
-        {detail.data.limitations.map((l, i) => <p key={i}>{l}</p>)}
-      </> : <>
-        <p>上次进度 {Math.min(detail.data.step + 1, detail.data.segments.length)} / {detail.data.segments.length} 段</p>
-        {detail.data.phase !== 'completed' && current && <button className="account-primary"
-          onClick={() => onContinue(detail.item)}>继续这堂课</button>}
-        {detail.data.segments.map((s, i) => <section key={s.id}><h3>第 {i + 1} 段</h3><MarkdownPreview content={s.narration} /></section>)}
-        {detail.data.history.map((turn, i) => <section key={i}><h3>{turn.question}</h3><MarkdownPreview content={turn.answer} /></section>)}
-      </>}
-      {current && <button onClick={() => onContinue({ ...detail.item, kind: 'report' })}>打开原资料</button>}
-    </article> : <>
-      <div className="account-tools">
-        <span>{isSaving ? '同步中…' : hasUnsavedChanges ? '有修改待同步' : '已与账号同步'}</span>
-        {!cloud.migrated && !cloud.initial.revision && !documents.length &&
-          <button disabled={locked || hasUnsavedChanges} onClick={migrate}>从本机迁移</button>}
-        <button disabled={locked || hasUnsavedChanges} onClick={() => location.reload()}>刷新同步</button>
-        <button disabled={locked || hasUnsavedChanges} onClick={() => void perform(async () => {
-          await jsonRequest('/api/account/logout', 'POST');
-          clearAccountSession();
-          location.reload();
-        })}>退出登录</button>
-      </div>
-      <h2>学习历史</h2>
-      {!page.items.length && <p>完成研读或开始互动课堂后，可以在这里回看。</p>}
-      {page.items.map(item => <button className="history-row" key={item.id} disabled={busy} onClick={() => void perform(async () => {
-        const data = await jsonRequest<StudyReport | Summary>('/api/history/' + item.id);
-        setDetail({ item, data });
-      })}>
-        <span>{item.kind === 'lesson' ? '课堂' : '研读'}</span>
-        <strong>{item.title}</strong><small>{new Date(item.updatedAt).toLocaleString()}</small>
-      </button>)}
-      {page.more && <button disabled={busy} onClick={() => void perform(async () => {
-        const more = await jsonRequest<Page>('/api/history?offset=' + page.items.length);
-        setPage({ ...more, items: [...page.items, ...more.items] });
-      })}>加载更多</button>}
-    </>}
+    <div className="account-tools">
+      <span>{isSaving ? '同步中…' : hasUnsavedChanges ? '有修改待同步' : '已与账号同步'}</span>
+      {!cloud.migrated && !cloud.initial.revision && !documents.length &&
+        <button disabled={locked || hasUnsavedChanges} onClick={migrate}>从本机迁移</button>}
+      {onHistory && <button onClick={() => { onClose(); onHistory(); }}>学习历史</button>}
+      <button disabled={locked || hasUnsavedChanges} onClick={() => location.reload()}>刷新同步</button>
+      <button disabled={locked || hasUnsavedChanges} onClick={() => void perform(async () => {
+        await jsonRequest('/api/account/logout', 'POST');
+        clearAccountSession();
+        location.reload();
+      })}>退出登录</button>
+    </div>
   </dialog>;
 }

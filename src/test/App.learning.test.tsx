@@ -46,7 +46,7 @@ it('发送原文快照给 Agent，讲解与个人笔记分离，追问携带有�
     primaryDocumentId: 'a', documents: [expect.objectContaining({ id: 'a', normalizedContent: source })], goal: request, history: [],
   });
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
-  expect(screen.getByRole('tab', { name: 'AI 助手' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: '快速解答' }).getAttribute('aria-selected')).toBe('true');
   expect(screen.queryByRole('textbox', { name: '编辑候选正文' })).toBeNull();
   fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '编辑' }));
@@ -56,7 +56,7 @@ it('发送原文快照给 Agent，讲解与个人笔记分离，追问携带有�
   fireEvent.click(screen.getByRole('button', { name: '笔记' }));
   fireEvent.click(screen.getByRole('button', { name: '保存全部资料与笔记' }));
   expect(JSON.parse(localStorage.getItem('study-workspace-v1')!).notes.a).toBe('我理解后的重点：状态驱动界面。');
-  fireEvent.click(screen.getByRole('tab', { name: 'AI 助手' }));
+  fireEvent.click(screen.getByRole('tab', { name: '快速解答' }));
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
   fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), { target: { value: '继续解释第二个知识点' } });
   await send();
@@ -69,11 +69,34 @@ it('发送原文快照给 Agent，讲解与个人笔记分离，追问携带有�
 it('首页开始研读直接得到讲解，不出现中间确认或草稿步骤', async () => {
   render(<App />);
   fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), { target: { value: request } });
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开始研读' })); });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开始解答' })); });
   expect(streamAgent).toHaveBeenCalledOnce();
   expect(screen.getByRole('heading', { name: '核心原理' })).toBeDefined();
   expect(screen.queryByText('最近一次确认输入')).toBeNull();
   expect(screen.getByRole('button', { name: '资料' }).getAttribute('aria-expanded')).toBe('false');
+});
+
+it('首页选择互动讲解会带入问题，开课前不请求模型', async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole('button', { name: '互动讲解' }));
+  fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), { target: { value: request } });
+  fireEvent.click(screen.getByRole('button', { name: '进入课堂' }));
+  expect(await screen.findByLabelText('你想弄懂哪个知识点？')).toHaveProperty('value', request);
+  expect(streamAgent).not.toHaveBeenCalled();
+});
+
+it('可从解答带问题进课堂，切到笔记不丢讲解草稿', async () => {
+  openAndWrite();
+  await send();
+  expect(screen.queryByText(/调用详情|执行步骤/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /分步讲解这个问题/ }));
+  const goal = await screen.findByLabelText('你想弄懂哪个知识点？');
+  expect(goal).toHaveProperty('value', request);
+  fireEvent.change(goal, { target: { value: '换一个角度' } });
+  fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
+  fireEvent.click(screen.getByRole('tab', { name: '互动讲解' }));
+  expect(screen.getByLabelText('你想弄懂哪个知识点？')).toHaveProperty('value', '换一个角度');
+  expect(streamAgent).toHaveBeenCalledOnce();
 });
 
 it('发送时收起资料栏并压缩追问区，生成期间仍可手动展开资料栏', async () => {
@@ -88,7 +111,7 @@ it('发送时收起资料栏并压缩追问区，生成期间仍可手动展开�
   await waitFor(() => expect(streamAgent).toHaveBeenCalledOnce());
   expect(screen.getByRole('button', { name: '资料' }).getAttribute('aria-expanded')).toBe('false');
   expect(screen.getByRole('textbox', { name: '学习诉求' }).closest('.request-entry--compact')).not.toBeNull();
-  expect(screen.queryByRole('button', { name: '面试准备' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '举例说明' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '资料' }));
   await act(async () => finish());
   expect(screen.getByRole('button', { name: '资料' }).getAttribute('aria-expanded')).toBe('true');
@@ -98,7 +121,7 @@ it('失败直接显示错误并可重试，不生成个人笔记或切换标签'
   vi.mocked(streamAgent).mockRejectedValueOnce(new Error('模型服务不可用'));
   openAndWrite(); await send();
   expect(screen.getByRole('alert').textContent).toBe('模型服务不可用');
-  expect(screen.getByRole('tab', { name: 'AI 助手' }).getAttribute('aria-selected')).toBe('true');
+  expect(screen.getByRole('tab', { name: '快速解答' }).getAttribute('aria-selected')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: '资料' }));
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重试这条回答' })); });
   expect(streamAgent).toHaveBeenCalledTimes(2);

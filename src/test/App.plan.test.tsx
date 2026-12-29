@@ -12,49 +12,26 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.unstubAllGlobals(); });
 
-async function preview() {
-  fireEvent.click(button('计划'));
-  const goal = await screen.findByLabelText('学习目标');
-  fireEvent.change(goal, { target: { value: '掌握 TCP' } });
-  expect(loadWorkspace().plan).toBeUndefined();
-  expect(screen.getByText(/3 个待办/)).toBeDefined();
-}
-
-it('计划预览不落库，确认后可在研读中标记完成并从首页恢复', async () => {
-  const view = render(<App />);
-  await preview();
-  fireEvent.click(button('确认创建'));
-  fireEvent.click(await screen.findByRole('button', { name: /开始学习/ }));
-  const draft = screen.getByRole('textbox', { name: '学习诉求' }) as HTMLTextAreaElement;
-  expect(draft.value).toContain('掌握 TCP');
-  fireEvent.change(draft, { target: { value: '自己写的问题' } });
-  fireEvent.click(button(/完成任务/));
-  await screen.findByText(/已完成 1 \/ 3/);
-  expect(loadWorkspace().plan?.units[0].completedOn).toBeTruthy();
-  fireEvent.click(button(/提前学习/));
-  expect(screen.getByRole('textbox', { name: '学习诉求' })).toHaveProperty('value', '自己写的问题');
+it.each(['plan', 'cards'])('旧入口 %s 回到首页，修改笔记不清空既有的计划或闪卡', async saved => {
+  const day = '2026-12-21';
+  const plan = { goal: '学会 TCP', start: day, deadline: day, dailyMinutes: 15,
+    units: [{ id: 'one', documentId: 'a', day, stage: 'learn' }] };
+  const cards = [{ id: crypto.randomUUID(), documentId: 'a', front: '网络协议', back: 'TCP', quote: 'TCP' }];
+  sessionStorage.setItem('study-view', JSON.stringify(saved));
+  localStorage.setItem(key, JSON.stringify({ ...workspace, plan, cards }));
+  render(<App />);
+  expect(screen.queryByRole('button', { name: '计划' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '复习' })).toBeNull();
+  expect(screen.queryByText(plan.goal)).toBeNull();
+  fireEvent.click(button('网络讲义'));
+  expect(screen.getAllByRole('tab').map(t => t.textContent)).toEqual(['快速解答', '互动讲解', '我的笔记']);
+  fireEvent.click(screen.getByRole('tab', { name: '我的笔记' }));
+  fireEvent.change(screen.getByRole('textbox', { name: '我的笔记' }), { target: { value: '已更新' } });
+  fireEvent.click(button('保存资料与笔记'));
+  await waitFor(() => expect(loadWorkspace().notes.a).toBe('已更新'));
+  expect(loadWorkspace().plan).toMatchObject(plan);
+  expect(loadWorkspace().cards).toMatchObject(cards);
   expect(fetch).not.toHaveBeenCalled();
-  view.unmount();
-  render(<App />);
-  // 刷新后恢复上次的工作台视图与草稿，不再强制回到首页。
-  expect(screen.getByRole('textbox', { name: '学习诉求' })).toHaveProperty('value', '自己写的问题');
-  fireEvent.click(button('计划'));
-  fireEvent.click(await screen.findByRole('checkbox', { name: /梳理重点/ }));
-  await waitFor(() => expect(loadWorkspace().plan?.units[0].completedOn).toBeUndefined());
-  expect(loadWorkspace().notes.a).toBe('已有笔记');
-});
-
-it('存储失败不展示成功进度，保留可重试的预览', async () => {
-  render(<App />);
-  await preview();
-  vi.spyOn(console, 'error').mockImplementation(() => {});
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('quota'); });
-  fireEvent.click(button('确认创建'));
-  await screen.findByText(/原计划未变/);
-  expect(loadWorkspace().plan).toBeUndefined();
-  fireEvent.click(button('确认创建'));
-  await screen.findByText('计划已保存');
-  expect(loadWorkspace().plan?.goal).toBe('掌握 TCP');
 });
 
 it('损坏的计划不会阻断资料和笔记恢复', () => {

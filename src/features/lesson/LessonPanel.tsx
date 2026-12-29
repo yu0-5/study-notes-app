@@ -25,22 +25,28 @@ function Sources({ cue, onCitation }: { cue: LessonCue; onCitation: (evidence: E
   </div> : null;
 }
 
-export default function LessonPanel({ resumeId, primaryId, scope, disabled, onCitation, onStart, focus, onBusy, onRelease, onNote }: {
+export default function LessonPanel({ resumeId, primaryId, scope, disabled, visible, initialGoal, onPractice,
+  onCitation, onStart, focus, onBusy, onModelBusy, onRelease, onNote }: {
   resumeId?: string;
   primaryId: string;
   scope: ScopedDocument[];
   disabled: boolean;
+  visible: boolean;
+  initialGoal?: string;
+  onPractice: (goal: string) => void;
   onCitation: (evidence: Evidence, quote?:string) => void;
   focus?: MaterialBlock;
   onBusy: (busy:boolean)=>void;
+  onModelBusy?: (busy:boolean)=>void;
   onRelease: ()=>void;
   onNote: (text:string)=>boolean;
   onStart: () => void;
 }) {
-  const controller = useLesson(primaryId, scope);
+  const controller = useLesson(primaryId, scope, visible);
   const { lesson, displayed, presented, busy, error, playback, micState, utterance, partial, audioEnabled } = controller;
-  const [goal, setGoal] = useState(focus ? '讲解选中的' + blockLabels[focus.type] + '，' +
-    (focus.type === 'formula' ? '逐步推导并解释每一步的理由。' : '说明其中的对应关系。') : '');
+  const [editedGoal, setGoal] = useState<string>();
+  const goal = editedGoal ?? (focus ? '讲解选中的' + blockLabels[focus.type] + '，' +
+    (focus.type === 'formula' ? '逐步推导并解释每一步的理由。' : '说明其中的对应关系。') : initialGoal ?? '');
   const [saved, setSaved] = useState<string[]>([]);
   const [noteFailure,setNoteFailure] = useState(false);
   const followed = useRef<LessonCue | null>(null);
@@ -48,25 +54,31 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, onCi
   const scopeError = agentScopeError(scope);
   const open = lesson && lesson.phase !== 'completed' && lesson.phase !== 'stopped';
   const occupied = !!open || busy === 'start';
+  const processing = busy === 'ask' || busy === 'answer';
+  const modelBusy = busy === 'start' || processing;
   useEffect(()=>{ onBusy(occupied); return ()=>onBusy(false); },[occupied,onBusy]);
+  useEffect(() => {
+    onModelBusy?.(modelBusy);
+    return () => onModelBusy?.(false);
+  }, [modelBusy, onModelBusy]);
   useEffect(()=>{
+    if (!visible) { followed.current = null; return; }
     if (!displayed || followed.current === displayed) return;
     followed.current = displayed;
     const highlight = displayed.board.find(item => item.kind === 'highlight');
     const first = displayed.citations.find(c => highlight && c.quote.includes(highlight.quote)) ?? displayed.citations[0];
     if (first?.evidence.page) onCitation(first.evidence, highlight?.quote ?? first.quote);
-  },[displayed,onCitation]);
+  },[displayed,onCitation,visible]);
   const recentBoard = displayed?.board.length ? displayed.board : presented.findLast(item => item.cue.kind === 'main' && item.cue.board.length)?.cue.board;
   const speechReady = Boolean(lesson?.cue && displayed?.id === lesson.cue.id && playback === 'idle' && !audioEnabled);
   const question = lesson?.question;
-  const processing = busy === 'ask' || busy === 'answer';
+  const resumeAudio = controller.audioPaused && lesson?.cue && lesson.phase !== 'listening';
 
   async function submit(text: string, answer: boolean) {
     if (await controller.sendText(text, answer)) setDraft(current => current === text ? '' : current);
   }
 
-  return <section className="lesson-panel" aria-label="互动课堂">
-    {!open && <form className="lesson-start" onSubmit={event => {
+  const startForm = !open && <form className="lesson-start" onSubmit={event => {
       event.preventDefault();
       onStart();
       void controller.begin(goal);
@@ -81,7 +93,7 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, onCi
           ? '$$\n' + focus.text + '\n$$' : focus.text} /><button type="button" onClick={onRelease} disabled={occupied}>恢复研读范围</button></div>}
       <label htmlFor="lesson-goal">你想弄懂哪个知识点？</label>
       <textarea id="lesson-goal" required maxLength={4000} rows={3} value={goal} onChange={event => setGoal(event.target.value)}
-        placeholder="例如：确认、计量和传递分别指什么？" />
+        placeholder="输入一个概念、公式或你没想通的步骤" />
       <p className="lesson-source-scope">{scope.map(item => item.title + (item.firstPage ? ' · 起始页 ' + item.firstPage : '')).join('、')}</p>
       {!scopeError && coverageWarning(scope) && <p>{coverageWarning(scope)}</p>}
       {scopeError && <p role="status">{scopeError}</p>}
@@ -91,7 +103,9 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, onCi
         </button>
         {busy === 'start' && <button type="button" onClick={controller.stop}>取消开课</button>}
       </div>
-    </form>}
+    </form>;
+  return <section className="lesson-panel" aria-label="互动讲解">
+    {lesson?.phase !== 'completed' && startForm}
     {lesson && <header className="lesson-header">
       <h2><MarkdownPreview inline content={lesson.title} /></h2>
       <p role="status">{lesson.phase === 'completed'
@@ -106,6 +120,10 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, onCi
       {lesson.limitations.length > 0 && <details className="lesson-limitations">
         <summary>资料与课堂说明</summary><ul>{lesson.limitations.map((item, index) => <li key={index}><MarkdownPreview inline content={item} /></li>)}</ul>
       </details>}
+      {lesson.phase === 'completed' && <button type="button" className="lesson-primary" disabled={busy === 'start'}
+        onClick={() => onPractice(focus || !controller.topic || controller.topic.length > 160 ? lesson.title : controller.topic)}>
+        再练几题
+      </button>}
     </header>}
     {recentBoard && <LessonBoard items={recentBoard} />}
     {displayed && <article className="lesson-cue" aria-label="当前讲解">
@@ -130,10 +148,11 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, onCi
       </article>)}
     </details>}
     {open && <div className="lesson-interaction">
+      {resumeAudio && <p role="status" className="lesson-media-note">声音已暂停。可以从本段开头继续播放，或直接阅读讲稿。</p>}
       <div className="lesson-controls">
         {lesson.voice !== 'unavailable' && <>
           <button type="button" aria-pressed={audioEnabled} onClick={() => void controller.toggleAudio()}>
-            {audioEnabled ? '关闭声音' : '开启声音'}
+            {audioEnabled ? '关闭声音' : resumeAudio ? '继续播放' : '开启声音'}
           </button>
           <button type="button" aria-pressed={micState !== 'off'} onClick={() => void controller.toggleMic()}>
             {micState === 'off' ? '开启麦克风' : micState === 'opening' ? '取消麦克风请求' : '关闭麦克风'}
@@ -174,6 +193,7 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, onCi
         </div>
       </form>
     </div>}
+    {lesson?.phase === 'completed' && startForm}
     {error && <p role="alert" className="lesson-error">{error}</p>}
   </section>;
 }

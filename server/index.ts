@@ -39,7 +39,7 @@ if (account && db && history) {
   app.use(account.router);
   app.use(workspaceRouter(db));
   app.use(history.router);
-} else app.get('/api/account/session', (_req, res) => { res.json({ enabled: false }); });
+} else app.get('/api/account/session', (_req, res) => { res.json({ enabled: false, demo: demoMode }); });
 app.use(createPdfVisionRouter(vision));
 app.use(jsonBodyParser);
 

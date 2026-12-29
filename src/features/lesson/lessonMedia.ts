@@ -8,6 +8,9 @@ export function isPlaybackEcho(transcript: string, narration: string) {
 
 export function createLessonPlayer() {
   const context = new AudioContext();
+  // Replaying the interrupted segment after a reply normally needs only two buffers.
+  const recent = new Map<string, AudioBuffer>();
+  const maxBufferBytes = 8 * 1024 * 1024;
   let output: AudioBufferSourceNode | undefined;
   let pending: AbortController | undefined;
   let confirmation: number | undefined;
@@ -24,16 +27,19 @@ export function createLessonPlayer() {
   return {
     context,
     stop,
-    close: () => { stop(); void context.close().catch(() => {}); },
-    async play(load: (signal: AbortSignal) => Promise<ArrayBuffer>, started: () => void, ended: () => void) {
+    close: () => { stop(); recent.clear(); void context.close().catch(() => {}); },
+    async play(load: (signal: AbortSignal) => Promise<ArrayBuffer>, started: () => void, ended: () => void, key?: string) {
       stop();
       const controller = new AbortController();
       pending = controller;
       try {
-        const data = await load(controller.signal);
-        controller.signal.throwIfAborted();
-        const buffer = await context.decodeAudioData(data);
-        controller.signal.throwIfAborted();
+        let buffer = key ? recent.get(key) : undefined;
+        if (!buffer) {
+          const data = await load(controller.signal);
+          controller.signal.throwIfAborted();
+          buffer = await context.decodeAudioData(data);
+          controller.signal.throwIfAborted();
+        }
         if (context.state !== 'running') throw new Error('声音播放受浏览器限制，请重新开启声音或使用文字');
         const source = context.createBufferSource();
         source.buffer = buffer;
@@ -51,6 +57,11 @@ export function createLessonPlayer() {
           }, 140);
         };
         source.start();
+        if (key && buffer.length * buffer.numberOfChannels * Float32Array.BYTES_PER_ELEMENT <= maxBufferBytes) {
+          recent.delete(key);
+          if (recent.size >= 2) recent.delete(recent.keys().next().value!);
+          recent.set(key, buffer);
+        }
         started();
       } catch (error) {
         if (!controller.signal.aborted) throw error;

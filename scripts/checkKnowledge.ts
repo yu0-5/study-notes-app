@@ -75,7 +75,7 @@ export async function checkKnowledge(a: Page, base: string, db: PrismaClient,
 
   const button = (name: string) => a.getByRole('button', { name, exact: true });
   await a.reload();
-  await button('知识库').click();
+  await button('检索原文').click();
   const find = async (query: string) => {
     await a.getByLabel('检索问题').fill(query);
     const response = a.waitForResponse(r => r.url().endsWith('/api/knowledge/search'));
@@ -85,9 +85,13 @@ export async function checkKnowledge(a: Page, base: string, db: PrismaClient,
   await find('x_i');
   const item = a.locator('.knowledge-hit').first();
   await item.getByText(/第 3 页/).first().waitFor();
+  await item.getByRole('button', { name: '讲解这段' }).click();
+  assert((await a.locator('#lesson-goal').inputValue()).includes('x_i'));
+  await a.locator('.lesson-source-scope').filter({ hasText: '起始页 3' }).waitFor();
+  await button('检索原文').click();
   await item.getByRole('button', { name: '查看原文' }).click();
   await a.locator('canvas[aria-label="PDF 第 3 页"]').waitFor();
-  await button('知识库').click();
+  await button('检索原文').click();
   await find('OLS');
   await button('根据所选片段回答').click();
   await a.locator('.knowledge-point').nth(1).waitFor();
@@ -103,7 +107,7 @@ export async function checkKnowledge(a: Page, base: string, db: PrismaClient,
   await a.setViewportSize({ width: 1360, height: 900 });
   await a.locator('.knowledge-point button').filter({ hasText: other.title }).click();
   await a.locator('.reader-content mark').filter({ hasText: 'OLS' }).waitFor();
-  await button('知识库').click();
+  await button('检索原文').click();
   await a.getByLabel('笔记所属资料').selectOption(first.id);
   const synced = a.waitForResponse(r => r.url().endsWith('/api/workspace/notes') && r.request().method() === 'PATCH');
   await a.locator('.knowledge-answer').getByRole('button', { name: '加入笔记', exact: true }).click();

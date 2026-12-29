@@ -1,0 +1,22 @@
+.lesson-board:empty { display: none; }
+.lesson-board { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr); gap: 8px; padding: 12px; border: 1px solid #e2d4f1; border-radius: 12px; background: #f9f5ff; }
+.lesson-board-note { padding-left: 8px; border-left: 3px solid #9971d0; font-weight: 650; }
+.lesson-relations { margin: 0; }
+.lesson-relations figcaption { font-weight: 650; }
+.lesson-diagram { position: relative; width: 100%; --diagram-height: clamp(132px, 23vw, 184px); height: var(--diagram-height); }
+.lesson-diagram canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lesson-graph-node { position: absolute; transform: translate(-50%, -50%); padding: 4px 7px; max-width: 28%; box-sizing: border-box; text-align: center; white-space: normal; overflow-wrap: anywhere; font-size: .81rem; line-height: 1.2; font-weight: 650; border: 1px solid #a483cd; border-radius: 8px; background: #fff; }
+.lesson-diagram:not(.lesson-diagram--crowded) + .lesson-relations-list {
+  position: absolute; white-space: nowrap; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.lesson-diagram--crowded { visibility: hidden; margin-bottom: calc(-1 * var(--diagram-height)); overflow: hidden; }
+.lesson-relations-list { list-style: none; margin: 8px 0 0; padding: 0; font-size: .9rem; }
+.lesson-relations-list li { background: white; padding: 6px 10px; margin: 4px 0; border-radius: 6px; overflow-wrap: anywhere; }
+.lesson-board :is(.markdown-preview, .katex-display) { min-width: 0; max-width: 100%; overflow-x: auto; }
+.lesson-board blockquote { margin: 8px 0 4px; padding: 4px 10px; border-left: 3px solid #9475d2; }
+.lesson-board mark { color: inherit; background-color: #fff0b3; }
+.board-steps ol { list-style: none; counter-reset: step; padding: 0; margin: 8px 0 0; }
+.board-steps li { position: relative; counter-increment: step; background: #fff; margin: 6px 0; padding: 8px 12px 8px 40px; border-radius: 9px; color: #594966; font-size: .9rem; }
+.board-steps li::before { position: absolute; left: 9px; top: 11px; content: counter(step); text-align: center; color: #6246aa; background: #eee7ff; border-radius: 50%; width: 22px; line-height: 22px; font-size: .82rem; }
+.board-steps .katex-display { margin: .3em 0; color: #28203b; }
+.board-steps .katex-display > .katex { text-align: left; }

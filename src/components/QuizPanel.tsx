@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { counts, mistakeKey, type Mistake, type SolvedQuestion } from '../../shared/quiz';
+import { counts, mistakeKey, type Mistake } from '../../shared/quiz';
 import { PAGE_BREAK } from '../../shared/pdf';
 import { coverageWarning, agentScopeError, type PageRange, type ScopedDocument } from '../utils/agentInput';
 import { pageLabel } from '../utils/planBuilder';
@@ -20,11 +20,10 @@ export type QuizPanelProps = {
   dirty: boolean;
   saveMessage: string;
   onSave: () => Promise<boolean>;
-  onCard: (question: SolvedQuestion) => void;
   onForget: (key: string) => void;
 };
 
-export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, modelBusy, mistakes, dirty, saveMessage, onSave, onForget, onCard }: QuizPanelProps) {
+export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, modelBusy, mistakes, dirty, saveMessage, onSave, onForget }: QuizPanelProps) {
   const root = useRef<HTMLElement>(null);
   const { index, review } = quiz.session;
   const setIndex = (index: number) => quiz.patch({ index });
@@ -45,14 +44,14 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
     if (panel) panel.scrollTop = 0;
   }, [active, grade, review, paper]);
   function reset() {
-    if (grade || !answered || window.confirm('结束当前测验？尚未提交的作答会被清除。')) {
+    if (grade || !answered || window.confirm('结束当前练习？尚未提交的作答会被清除。')) {
       quiz.reset();
     }
   }
 
-  return <section ref={root} className="quiz" aria-label="资料测验">
+  return <section ref={root} className="quiz" aria-label="课后练习">
     <div className="quiz-switch">
-      <button type="button" aria-pressed={!review} onClick={() => setReview(false)}>本次测验</button>
+      <button type="button" aria-pressed={!review} onClick={() => setReview(false)}>本次练习</button>
       <button type="button" aria-pressed={review} onClick={() => setReview(true)}>错题本 · {mistakes.length}</button>
     </div>
     <p className="quiz-source">{source.title} {review ? '' : pageLabel(paperPages)}</p>
@@ -64,9 +63,10 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
     {review ? <>
       <p>仅显示本份资料的错题。重做与核对答案无需调用模型。</p>
       {!mistakes.length && <h3>这份资料还没有错题</h3>}
-      {mistakes.map(item => <Review onCard={onCard} key={mistakeKey(item.question)} item={item} disabled={disabled} onPage={onPage} onForget={onForget} />)}
+      {mistakes.map(item => <Review key={mistakeKey(item.question)} item={item} disabled={disabled} onPage={onPage} onForget={onForget} />)}
     </> : <>
       {error && <p role="alert">{error}</p>}
+      {paper && quiz.session.nextFromLesson && <p role="status">已保留本组练习。下一组将围绕「{focus}」出题。</p>}
       {changedRange && <p role="alert">本卷使用之前的页码范围。当前选择为 {pageLabel(scope)}，请重新出题以使用新范围。</p>}
       {ownTask && <div className="quiz-busy" role="status">
         <span>{quiz.busy?.grading ? '正在判分…' : '正在出题并独立复核答案…'}</span>
@@ -88,7 +88,7 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
           {counts.map(n => <button type="button" key={n} aria-pressed={n === count} onClick={() => quiz.patch({ count: n })}>{n} 题</button>)}
         </div>
         <button className="quiz-primary" type="button" disabled={!!problem || !!quiz.busy || modelBusy || disabled}
-          onClick={() => { void quiz.generate(source); }}>生成测验</button>
+          onClick={() => { void quiz.generate(source); }}>生成练习</button>
         {!problem && coverageWarning([source]) && <p>{coverageWarning([source])}</p>}
         {problem ? <p role="alert">{problem.replace('在“本次研读”中', '在上方').replace('展开“本次研读”', '')}</p>
           : <p>{modelBusy || quiz.busy ? '已有任务进行中，请稍后再试。' :
@@ -108,18 +108,18 @@ export function QuizPanel({ quiz, source, range, onRange, onPage, disabled, mode
             onClick={() => void quiz.submit()}>{submitted ? '重试交卷' : '交卷判分'}</button>
         </div>
         <p>试卷有效期最长 2 小时。刷新会清除试卷和未保存的作答。</p>
-        <button type="button" onClick={reset}>重新开始</button>
+        <button type="button" onClick={reset}>{quiz.session.nextFromLesson ? '改练课堂内容' : '重新开始'}</button>
       </>}
       {grade && <div>
         <div className="quiz-summary">
           <strong>{Math.round(grade.correct * 100 / amount)} 分</strong>
           <span>答对 {grade.correct} / {amount} 题</span>
-          <button type="button" onClick={reset}>再测一组</button>
+          <button type="button" onClick={reset}>再练一组</button>
         </div>
         <p>答案由模型生成并复核，仍可能出错。请结合下方原文判断。</p>
         {grade.questions.map((question, i) => <article key={i}>
           <h3>{i + 1}. {question.stem}</h3>
-          <Explanation onCard={onCard} question={question} picked={answers[i]!} onPage={onPage} />
+          <Explanation question={question} picked={answers[i]!} onPage={onPage} />
         </article>)}
       </div>}
     </>}

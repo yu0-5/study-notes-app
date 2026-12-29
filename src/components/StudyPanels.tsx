@@ -1,5 +1,4 @@
 import { lazy, Suspense } from 'react';
-import type { SolvedQuestion } from '../../shared/quiz';
 import type { LearningAgent } from '../hooks/useAgentRun';
 import type { QuizController } from '../hooks/useQuiz';
 import type { Workspace } from '../hooks/useWorkspace';
@@ -10,6 +9,7 @@ import { downloadMarkdownNote, type NoteExportResult } from '../utils/noteExport
 import { AgentAssistantPanel } from './AgentAssistantPanel';
 import { NoteEditor } from './NoteEditor';
 import { RightWorkspace } from './RightWorkspace';
+import { SourceScope } from './SourceScope';
 
 const QuizPanel = lazy(async () => ({ default: (await import('./QuizPanel')).QuizPanel }));
 const LessonPanel = lazy(() => import('../features/lesson/LessonPanel'));
@@ -24,12 +24,15 @@ type StudyPanelsProps = {
   onOrganizingChange: (busy: boolean) => void;
   onLessonBusy: (busy: boolean) => void;
   onImport: DocumentImporter;
-  onCard: (question: SolvedQuestion) => void;
+  lessonBusy: boolean;
+  lessonWorking: boolean;
+  onLessonWorking: (busy: boolean) => void;
+  onSearch?: (question: string) => void;
 };
 
 export function StudyPanels({
   workspace, navigation, chat, quiz, visible, isOrganizing,
-  onOrganizingChange, onLessonBusy, onImport, onCard,
+  onOrganizingChange, onLessonBusy, onImport, lessonBusy, lessonWorking, onLessonWorking, onSearch,
 }: StudyPanelsProps) {
   const {
     documents, selectedId, selectedDocument, note, loadError, isReadingFile, isSaving,
@@ -77,9 +80,19 @@ export function StudyPanels({
     <RightWorkspace
       activePanel={activePanel}
       onPanelChange={changePanel}
-      lessonPanel={activePanel !== 'lesson' ? null : !selectedDocument ? <p>请先导入或选择一份学习资料。</p> :
+      lessonPanel={!navigation.lessonVisited && activePanel !== 'lesson' ? null : !selectedDocument ? <p>请先导入或选择一份学习资料。</p> :
         <Suspense fallback={<p role="status">正在打开课堂…</p>}>
-          <LessonPanel key={selectedId + '-' + (chosen?.id ?? navigation.resumeId)} resumeId={navigation.resumeId} primaryId={selectedId} scope={lessonScope}
+          {!chosen && !navigation.resumeId && !lessonBusy && activePanel === 'lesson' &&
+            <SourceScope agent={chat} document={selectedDocument} documents={documents} disabled={disabled} />}
+          <LessonPanel key={JSON.stringify([selectedId, chosen?.id, navigation.resumeId, navigation.lessonRequest?.version])}
+            resumeId={navigation.resumeId} primaryId={selectedId} scope={lessonScope}
+            visible={visible && activePanel === 'lesson'} onModelBusy={onLessonWorking}
+            initialGoal={navigation.lessonRequest?.goal || chat.draft || chat.records.at(-1)?.goal}
+            onPractice={goal => {
+              if (chosen && selectedDocument.format === 'pdf') chat.setRange(selectedId, { from: chosen.page, to: chosen.page });
+              quiz.preparePractice(goal);
+              changePanel('quiz');
+            }}
             focus={chosen} onRelease={releaseTarget} onBusy={onLessonBusy}
             onNote={text => workspace.appendNote(text).ok}
             disabled={disabled || chat.isReplying}
@@ -87,11 +100,11 @@ export function StudyPanels({
             onCitation={locate} />
         </Suspense>}
       quizPanel={activePanel !== 'quiz' ? null : !quizSource ? <p>请先导入或选择一份学习资料。</p> :
-        <Suspense fallback={<p role="status">正在打开测验…</p>}>
-          <QuizPanel onCard={onCard} key={selectedId} quiz={quiz} source={quizSource} range={chat.ranges?.[selectedId]}
+        <Suspense fallback={<p role="status">正在打开练习…</p>}>
+          <QuizPanel key={selectedId} quiz={quiz} source={quizSource} range={chat.ranges?.[selectedId]}
             onRange={range => chat.setRange(selectedId, range)}
             onPage={page => navigation.showPage(selectedId, page)}
-            disabled={Boolean(loadError) || isSaving || isReadingFile} modelBusy={chat.isReplying || isOrganizing}
+            disabled={Boolean(loadError) || isSaving || isReadingFile} modelBusy={chat.isReplying || isOrganizing || lessonWorking}
             mistakes={mistakes.filter(m => m.question.evidence.documentId === selectedId)}
             dirty={mistakesDirty} saveMessage={saveMessage} onSave={saveNotes} onForget={forgetMistake} />
         </Suspense>}
@@ -100,8 +113,10 @@ export function StudyPanels({
           document={selectedDocument}
           documents={documents}
           active={visible && activePanel === 'ai'}
-          disabled={disabled}
+          disabled={disabled || lessonWorking}
           agent={chat}
+          onSearch={onSearch}
+          onExplain={lessonBusy ? undefined : navigation.explain}
           onImport={onImport}
           onRunStart={() => setIsLibraryOpen(false)}
           onPdfCitation={(_id, _page, evidence, quote) => locate(evidence, quote)}
@@ -126,7 +141,7 @@ export function StudyPanels({
           onSave={saveNotes}
           exportDisabledReason={exportDisabledReason}
           onExport={handleExportNote}
-          organizeDisabled={chat.isReplying || generatingQuiz}
+          organizeDisabled={chat.isReplying || generatingQuiz || lessonWorking}
           onOrganizingChange={onOrganizingChange}
         />
       }

@@ -41,8 +41,8 @@ function checkSources(hits: KnowledgeHit[], documents: StudyDocument[], scope?: 
   }
 }
 
-export function useKnowledge(documents: StudyDocument[], revision: number) {
-  const [query, setQuery] = useState('');
+export function useKnowledge(documents: StudyDocument[], revision: number, initialQuery = '') {
+  const [query, setQuery] = useState(initialQuery);
   const [scope, setScope] = useState<string[]>();
   const [snapshot, setSnapshot] = useState<{ result: KnowledgeResult; documents: StudyDocument[] }>();
   const [chosen, setChosen] = useState<string[]>([]);

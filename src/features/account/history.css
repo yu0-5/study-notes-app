@@ -1,0 +1,39 @@
+.history-page {
+  box-sizing: border-box; min-height: 100%; padding: clamp(24px, 6vh, 74px) clamp(14px, 6vw, 90px);
+  background: radial-gradient(ellipse 110% 380px at 20% 0, #eeeaff, transparent), #f9f9fd;
+  color: var(--text-h); text-align: left; overflow-wrap: anywhere;
+}
+.history-body { max-width: 940px; margin: 0 auto; }
+.history-page h1 { margin: 0 0 20px; font-size: 32px; line-height: 1.35; font-weight: 680; letter-spacing: -.5px; }
+.history-page button, .history-actions input {
+  border: 1px solid #e3dff0; border-radius: 10px; padding: 8px 13px;
+  color: #5844b2; font: inherit; font-size: 14px; background: #fff;
+}
+.history-page button { cursor: pointer; }
+.history-page button:disabled { opacity: .62; cursor: wait; }
+.history-page button:hover:not(:disabled) { border-color: #a99ae8; box-shadow: 0 3px 8px #5140810a; }
+.history-page button[aria-pressed=true], .history-page .history-primary { background: #6854d9; color: #fff; }
+.history-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 16px 0 22px; }
+.history-actions input { margin-left: auto; width: min(100%, 270px); color: inherit; box-sizing: border-box; }
+.history-page .history-row {
+  display: flex; flex-wrap: wrap; align-items: center; text-align: left;
+  width: 100%; gap: 12px; padding: 18px; margin-bottom: 10px; border-radius: 14px;
+}
+.history-row span { padding: 3px 9px; border-radius: 6px; font-size: 13px; background: #f4f2ff; }
+.history-row strong { flex: 1; min-width: min(170px,100%); color: #35324d; font-size: 16px; }
+.history-row small, .history-row time { display: block; color: #716c88; font-size: 13px; font-weight: 400; }
+.history-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-body > [role=status] { margin: 32px 0; text-align: center; color: #716c88; }
+.history-body > [role=alert] { color: #973955; }
+.history-page article { padding: clamp(14px, 3vw, 34px); background: white; border: 1px solid #e6e4f0; border-radius: 16px; }
+.history-page article h2, .history-page article h3 { margin: 24px 0 12px; }
+.history-page article > p { color: #6f6985; }
+.history-page .markdown-preview { min-height: 0; border: none; padding: 0; }
+.history-page blockquote { margin: 12px 0; padding: 10px 16px; background: #f8f7ff; border-left: 3px solid #d3c9f9; }
+.history-page blockquote strong { color: #655f80; font-size: 13px; }
+@media (max-width: 640px) {
+  .history-page h1 { font-size: 25px; }
+  .history-actions input { width: 100%; }
+  .history-page .history-row { padding: 12px; gap: 8px; }
+  .history-row time { width: 100%; text-align: right; }
+}

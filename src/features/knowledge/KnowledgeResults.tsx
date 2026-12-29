@@ -19,7 +19,8 @@ function highlighted(hit: KnowledgeHit) {
     .map((part, i) => i % 2 ? <mark key={i}>{part}</mark> : part);
 }
 
-export function Passage({ hit, index, chosen, disabled, onToggle, onLocate }: {
+export function Passage({ hit, index, chosen, disabled, onToggle, onLocate, onExplain }: {
+  onExplain?: () => void;
   hit: KnowledgeHit; index: number; chosen: boolean; disabled: boolean;
   onToggle: () => void; onLocate: Locate;
 }) {
@@ -32,7 +33,10 @@ export function Passage({ hit, index, chosen, disabled, onToggle, onLocate }: {
           aria-label={'选择片段 ' + index + ' ' + hit.title} />
         <span>{index}. {hit.title}</span>
       </label>
-      <button onClick={() => onLocate(hit)}>查看原文</button>
+      <div>
+        <button onClick={() => onLocate(hit)}>查看原文</button>
+        {onExplain && <button onClick={onExplain}>讲解这段</button>}
+      </div>
     </header>
     <div className="knowledge-position">{location(hit)}{hit.heading && hit.heading !== hit.title && hit.heading !== location(hit) && ' · ' + hit.heading}</div>
     <p className={long && !expanded ? 'knowledge-truncated' : ''}>{highlighted(hit)}</p>

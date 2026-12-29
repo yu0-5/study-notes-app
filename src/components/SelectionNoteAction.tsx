@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react';
 
 type Result = { ok: boolean; message: string };
-type Selection = { text: string; x: number; y: number; targetId?: string; page?: number };
-export function SelectionNoteAction({ enabled, onAppend, onOpenNotes, onCreateCard }: {
+type Selection = { text: string; x: number; y: number; targetId?: string };
+export function SelectionNoteAction({ enabled, onAppend, onOpenNotes }: {
   enabled: boolean;
   onAppend: (text: string, targetId?: string) => Result;
   onOpenNotes: (targetId?: string) => void;
-  onCreateCard?: (text: string, targetId?: string, page?: number) => void;
 }) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [feedback, setFeedback] = useState<(Result & { targetId?: string }) | null>(null);
@@ -25,10 +24,8 @@ export function SelectionNoteAction({ enabled, onAppend, onOpenNotes, onCreateCa
       }
       const rect = range.getBoundingClientRect();
       if (!rect.width && !rect.height) { setSelection(null); return; }
-      const page = Number(source.getAttribute('data-note-page'));
       setSelection({ text, targetId: source.getAttribute('data-note-target') ?? undefined,
-        page: Number.isInteger(page) && page > 0 ? page : undefined,
-        x: Math.max(8, Math.min(rect.left, window.innerWidth - 230)),
+        x: Math.max(8, Math.min(rect.left, window.innerWidth - 132)),
         y: Math.max(8, Math.min(rect.bottom + 8, window.innerHeight - 48)) });
     }
     document.addEventListener('pointerup', readSelection);
@@ -51,11 +48,6 @@ export function SelectionNoteAction({ enabled, onAppend, onOpenNotes, onCreateCa
           const result = onAppend(selection.text, selection.targetId); setFeedback({ ...result, targetId: selection.targetId });
           if (result.ok) { window.getSelection()?.removeAllRanges(); setSelection(null); }
         }}>＋ 加入笔记</button>
-      {onCreateCard && <button className="selection-note-action" type="button" onPointerDown={event => event.preventDefault()}
-        onClick={() => {
-          onCreateCard(selection.text, selection.targetId, selection.page);
-          window.getSelection()?.removeAllRanges(); setSelection(null);
-        }}>制成闪卡</button>}
     </div>}
     {enabled && feedback && <div className="note-excerpt-feedback" role={feedback.ok ? 'status' : 'alert'}>
       <span>{feedback.message}</span>

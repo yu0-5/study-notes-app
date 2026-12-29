@@ -1,12 +1,18 @@
 import type { AgentRecord } from '../hooks/useAgentRun';
 
-export function StudyProgress({ record }: { record: AgentRecord }) {
+export function StudyProgress({ record, showTrace }: { record: AgentRecord; showTrace: boolean }) {
   const plan = record.events.find(e => e.data.type === 'study_plan')?.data;
   if (plan?.type !== 'study_plan') return null;
   const updates = record.events.flatMap(e => e.data.type === 'study_progress' ? [e.data.payload] : []);
   const latest = updates.at(-1);
   const { label, tasks, rounds } = plan.payload;
   const running = record.status === 'running';
+  if (!showTrace) {
+    if (!running) return null;
+    const reviewing = latest && ['finish', 'repair', 'review'].includes(latest.decision);
+    return <p role="status" className="study-progress">{reviewing ? '正在核对讲解与引用…'
+      : latest?.passages ? '已读 ' + latest.passages + ' 段原文，正在整理答案…' : '正在查找相关原文…'}</p>;
+  }
   const stats = record.events.find(e => e.data.type === 'run_metrics')?.data;
   const trace = stats?.type === 'run_metrics' ? stats.payload : undefined;
   const round = record.events.filter(e => e.data.type === 'model_started').length;

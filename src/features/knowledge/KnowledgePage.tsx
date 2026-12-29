@@ -39,12 +39,14 @@ function Scope({ documents, selected, restrict }: {
   </section>;
 }
 
-export default function KnowledgePage({ workspace, modelBusy, onLibrary, onOpen }: {
+export default function KnowledgePage({ workspace, modelBusy, onLibrary, onOpen, seed, onExplain }: {
+  seed?: { query: string };
+  onExplain?: (hit: KnowledgeHit, query: string, mark: ReturnType<typeof sourceMark>) => void;
   workspace: Library; modelBusy: boolean; onLibrary: () => void; onOpen: OpenSource;
 }) {
   const { documents, isReadingFile, isSaving, saveConflict, hasUnsavedChanges } = workspace;
   const { query, selected, chosen, result, answer, pending, error, maxSources, cancel, search, ask, edit, restrict, toggle } =
-    useKnowledge(documents, workspace.revision);
+    useKnowledge(documents, workspace.revision, seed?.query);
   const [editingScope, setEditingScope] = useState(false);
   const count = selected?.length ?? documents.length;
   const waiting = isSaving || isReadingFile || hasUnsavedChanges || !!saveConflict;
@@ -59,10 +61,10 @@ export default function KnowledgePage({ workspace, modelBusy, onLibrary, onOpen 
     <div className="knowledge-body">
       <header className="knowledge-top">
         <div>
-          <h1>知识库</h1>
-          <p>从已同步的资料中查找原文，选取片段回答问题。</p>
+          <h1>检索原文</h1>
+          <p>在已同步资料中查找出处，勾选原文快速解答，或挑一段听讲解。</p>
         </div>
-        <button onClick={onLibrary}>管理资料 ↗</button>
+        <button onClick={onLibrary}>返回资料</button>
       </header>
 
       {waiting && <div className="knowledge-message" role="status">
@@ -71,7 +73,7 @@ export default function KnowledgePage({ workspace, modelBusy, onLibrary, onOpen 
       </div>}
 
       {!documents.length ? <section className="knowledge-empty">
-        <h2>知识库里还没有资料</h2>
+        <h2>还没有可检索的资料</h2>
         <p>导入 PDF、Markdown 或 TXT，完成同步后即可检索。</p>
         <button className="knowledge-primary" onClick={onLibrary}>去导入资料</button>
       </section> : <>
@@ -114,10 +116,14 @@ export default function KnowledgePage({ workspace, modelBusy, onLibrary, onOpen 
               </div>
               {result.hits.map((hit, index) => <Passage key={hit.id} hit={hit} index={index + 1}
                 chosen={chosen.includes(hit.id)} disabled={!!pending || (!chosen.includes(hit.id) && chosen.length >= maxSources)}
-                onToggle={() => toggle(hit.id)} onLocate={locate} />)}
+                onToggle={() => toggle(hit.id)} onLocate={locate}
+                onExplain={onExplain && !waiting && !pending ? () => {
+                  const doc = documents.find(d => d.id === hit.documentId);
+                  if (doc) onExplain(hit, query.trim(), sourceMark(doc, hit));
+                } : undefined} />)}
             </section>
             <aside className="knowledge-answer" aria-label="资料问答">
-              <h2>资料问答</h2>
+              <h2>快速解答</h2>
               <p>已选 {chosen.length} / {maxSources} 个片段</p>
               {result.answerMode === 'off' ? <p>尚未配置问答模型，可以继续检索和查看原文。</p> : <>
                 {result.answerMode === 'demo'

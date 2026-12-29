@@ -1,6 +1,6 @@
 import { verifyEvidence } from '../../utils/verifyEvidence';
 import type { AgentRunRequest } from '../../../shared/agent';
-import { useEffect, useRef, useState } from 'react';
+import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { LessonAction, LessonCue, LessonSnapshot } from '../../../shared/lesson';
 import { createAgentInput, type ScopedDocument } from '../../utils/agentInput';
 import { lessonAction, lessonAudio, streamTranscript, startLesson, reopenLesson } from './lessonApi';
@@ -12,6 +12,7 @@ type Speech = {
   narration: string;
   frames: ArrayBuffer[];
   ended: boolean;
+  submitted?: boolean;
   stream?: ReturnType<typeof streamTranscript>;
 };
 type Shown = { cue: LessonCue; turn: number };
@@ -19,8 +20,9 @@ type Pending = { controller: AbortController; type: 'start' | LessonAction['acti
 const message = (error: unknown) => error instanceof Error ? error.message : '课堂暂时无法继续，请重试';
 const isOpen = (lesson: LessonSnapshot) => lesson.phase !== 'completed' && lesson.phase !== 'stopped';
 
-export function useLesson(primaryId: string, scope: ScopedDocument[]) {
+export function useLesson(primaryId: string, scope: ScopedDocument[], visible = true) {
   const [lesson, setLesson] = useState<LessonSnapshot | null>(null);
+  const [topic, setTopic] = useState('');
   const [presented, setPresented] = useState<Shown[]>([]);
   const [displayed, setDisplayed] = useState<LessonCue | null>(null);
   const [error, setError] = useState('');
@@ -28,10 +30,12 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
   const [partial, setPartial] = useState('');
   const [busy, setBusy] = useState<Pending['type'] | null>(null);
   const [audioEnabled, setAudioEnabled] = useState(false);
+  const [audioPaused, setAudioPaused] = useState(false);
   const [playback, setPlayback] = useState<'waiting' | 'playing' | 'idle'>('idle');
   const [micState, setMicState] = useState<'off' | 'opening' | 'on' | 'listening' | 'transcribing'>('off');
   const playingText = useRef('');
   const playbackVersion = useRef(0);
+  const foreground = useRef(visible);
 
   const snapshot = useRef<AgentRunRequest | null>(null);
   const latest = useRef<LessonSnapshot | null>(null);
@@ -41,7 +45,8 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
   const microphone = useRef<AbortController | null>(null);
   const speech = useRef<Speech | null>(null);
 
-  useEffect(() => () => {
+  useLayoutEffect(() => () => {
+    playbackVersion.current++;
     request.current?.controller.abort();
     speech.current?.controller.abort();
     microphone.current?.abort();
@@ -76,13 +81,43 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
     setMicState('off');
   }
 
+  // Hide only the media session. A submitted question may finish while the student writes notes.
+  const changeVisibility = useEffectEvent((active: boolean) => {
+    if (foreground.current === active) return;
+    foreground.current = active;
+    const current = latest.current;
+    if (!active) {
+      if (wantAudio.current && current?.cue) setAudioPaused(true);
+      if (speech.current && !speech.current.submitted) {
+        setError('切换页面时已关闭麦克风，未完成的语音没有提交。请重新说或输入文字。');
+      }
+      wantAudio.current = false;
+      setAudioEnabled(false);
+      silence();
+      releaseMic();
+    } else if (current?.cue && current.phase !== 'listening' && displayed !== current.cue) {
+      show(current.cue, current.turn);
+    }
+  });
+  useLayoutEffect(() => {
+    const sync = () => changeVisibility(visible && document.visibilityState !== 'hidden');
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, [visible]);
+
   async function present(current: LessonSnapshot) {
     if (!isOpen(current)) {
       silence();
       releaseMic();
+      player.current?.close();
+      player.current = null;
+      wantAudio.current = false;
+      setAudioPaused(false);
+      setAudioEnabled(false);
       return;
     }
-    if (!current.cue || current.phase === 'listening') return;
+    if (!foreground.current || !current.cue || current.phase === 'listening') return;
     const cue = current.cue;
     if (!wantAudio.current || !player.current) {
       show(cue, current.turn);
@@ -104,7 +139,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
         setPlayback('idle');
         playingText.current = '';
         void act({ type: 'played' });
-      });
+      }, JSON.stringify([current.lessonId, cue.id, cue.narration]));
     } catch (reason) {
       if (!stillPlaying()) return;
       wantAudio.current = false;
@@ -139,6 +174,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
     request.current = task;
     setBusy(task.type);
     setError('');
+    setAudioPaused(false);
     if (interrupting || action.type === 'answer' || action.type === 'skip') silence();
     try {
       let next = await lessonAction(current, action, task.controller.signal);
@@ -173,6 +209,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
       setPresented([]);
       setDisplayed(null);
       apply(next, input);
+      setTopic(input.goal);
       return true;
     } catch (reason) {
       if (request.current === task && !task.controller.signal.aborted) setError(message(reason));
@@ -190,7 +227,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
 
   async function toggleAudio() {
     const current = latest.current;
-    if (!current || !isOpen(current)) return;
+    if (!foreground.current || !current || !isOpen(current)) return;
     if (wantAudio.current) {
       wantAudio.current = false;
       setAudioEnabled(false);
@@ -198,14 +235,18 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
       if (current.cue && current.phase !== 'listening') show(current.cue, current.turn);
       return;
     }
+    const version = ++playbackVersion.current;
     try {
       await startPlayer();
-      if (latest.current !== current) return;
+      if (latest.current !== current || version !== playbackVersion.current || !foreground.current) return;
       wantAudio.current = true;
+      setAudioPaused(false);
       setAudioEnabled(true);
       setError('');
       await present(current);
-    } catch (reason) { setError(message(reason)); }
+    } catch (reason) {
+      if (version === playbackVersion.current) setError(message(reason));
+    }
   }
 
   async function recognize(active: Speech) {
@@ -232,6 +273,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
         return;
       }
       setUtterance(text);
+      active.submitted = true;
       await act({ type: active.answer && current.question ? 'answer' : 'ask', text });
     } catch (reason) {
       if (speech.current === active && !active.controller.signal.aborted) setError(message(reason) + '，可以输入文字或继续讲解。');
@@ -245,6 +287,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
   }
 
   async function toggleMic() {
+    if (!foreground.current) return;
     if (microphone.current) { releaseMic(); return; }
     const controller = new AbortController();
     microphone.current = controller;
@@ -256,7 +299,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
       await startLessonMic(audio.context, controller.signal, {
         start() {
           const current = latest.current;
-          if (!current || !isOpen(current)) return false;
+          if (controller.signal.aborted || !current || !isOpen(current)) return false;
           cancelSpeech();
           setUtterance('');
           setMicState('listening');
@@ -268,18 +311,22 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
         },
         frame(pcm) {
           const active = speech.current;
-          if (!active || active.ended) return;
+          if (controller.signal.aborted || !active || active.ended) return;
           if (active.stream) active.stream.write(pcm);
           else active.frames.push(pcm);
         },
         end() {
           const active = speech.current;
-          if (!active) return;
+          if (controller.signal.aborted || !active) return;
           active.ended = true;
           setMicState('transcribing');
           active.stream?.finish();
         },
-        lost() { releaseMic(); setError('麦克风已断开，可以输入文字或重新开启麦克风。'); },
+        lost() {
+          if (controller.signal.aborted) return;
+          releaseMic();
+          setError('麦克风已断开，可以输入文字或重新开启麦克风。');
+        },
       });
       if (!controller.signal.aborted) setMicState('on');
     } catch {
@@ -315,6 +362,6 @@ export function useLesson(primaryId: string, scope: ScopedDocument[]) {
     void act({ type: 'stop' });
   }
 
-  return { lesson, presented, displayed, error, utterance, partial, busy, audioEnabled, playback, micState, begin, toggleAudio,
+  return { lesson, topic, presented, displayed, error, utterance, partial, busy, audioEnabled, audioPaused, playback, micState, begin, toggleAudio,
     toggleMic, sendText, stop, act };
 }

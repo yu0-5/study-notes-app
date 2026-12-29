@@ -6,8 +6,6 @@ import './styles/notes.css';
 import './styles/request-ui.css';
 import './styles/agent.css';
 import './styles/pdf.css';
-import { stages, type PlanUnit } from '../shared/plan';
-import { localDay, pageLabel } from './utils/planBuilder';
 import { StudyPanels } from './components/StudyPanels';
 import { useWorkspaceNavigation } from './hooks/useWorkspaceNavigation';
 import { DocumentReader } from './components/DocumentReader';
@@ -19,22 +17,18 @@ import { useAgentRun } from './hooks/useAgentRun';
 import { SelectionNoteAction } from './components/SelectionNoteAction';
 import { readSession, writeSession } from './services/sessionState';
 import type { StudyDocument } from './types/document';
-import type { SolvedQuestion } from '../shared/quiz';
-import { useReviewClock } from './hooks/useReviewClock';
 
-const ReviewPage = lazy(() => import('./components/ReviewPage'));
+const HistoryPage = lazy(() => import('./features/account/HistoryPage'));
 const KnowledgePage = lazy(() => import('./features/knowledge/KnowledgePage'));
-const FlashcardDialog = lazy(() => import('./components/FlashcardDialog'));
-const StudyPlanPage = lazy(async () => ({ default: (await import('./components/StudyPlanPage')).StudyPlanPage }));
 
-function App({ cloud }: { cloud?: CloudSession }) {
+function App({ cloud, demo = false, suspended = false }: { cloud?: CloudSession; demo?: boolean; suspended?: boolean }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const workspace = useWorkspace(cloud);
   const {
     documents, selectedId, selectedDocument, loadError, saveMessage, importMessage,
     isReadingFile, isSaving, pdfFiles, updatePdf, hasUnsavedChanges, hasNewDocuments,
     selectDocument, loadDemoDocument, importDocument, deleteDocument,
-    cards, cardWarning, saveCards, plan, planWarning, savePlan, mistakes, recordAnswers,
+    cards, plan, mistakes, recordAnswers,
     saveNotes: handleSaveWorkspace,
   } = workspace;
   const navigation = useWorkspaceNavigation(documents, selectedId);
@@ -45,52 +39,29 @@ function App({ cloud }: { cloud?: CloudSession }) {
   const [lessonBusy, setLessonBusy] = useState(false);
   const [preview, setPreview] = useState<{ doc: StudyDocument; file: File }>();
   const reading = preview?.doc ?? reference ?? selectedDocument;
-  const [sessionUnit, setSessionUnit] = useState<PlanUnit>();
-  const currentUnit = sessionUnit?.documentId === selectedId && plan?.units.includes(sessionUnit)
-    && !sessionUnit.completedOn ? sessionUnit : undefined;
+  const [lessonWorking, setLessonWorking] = useState(false);
+  const [homeMode, setHomeMode] = useState<'ai' | 'lesson'>('ai');
 
   function openDocument(id: string) {
-    navigation.resetReader();
-    setSessionUnit(undefined);
+    if (id !== selectedId) navigation.resetReader();
     selectDocument(id);
   }
 
   const [isOrganizing, setIsOrganizing] = useState(false);
   const quiz = useQuiz(selectedId, recordAnswers);
   const generatingQuiz = Boolean(quiz.busy && !quiz.busy.grading);
-  const agentDisabled = Boolean(loadError) || workspace.awaitingSync || isReadingFile || isOrganizing || generatingQuiz;
+  const agentDisabled = Boolean(loadError) || workspace.awaitingSync || isReadingFile || isOrganizing || generatingQuiz || lessonWorking;
   const chat = useAgentRun(documents, selectedDocument, agentDisabled);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const { now, dueCards } = useReviewClock(cards);
-  const [editor, setEditor] = useState<{ question?: SolvedQuestion; excerpt?: { text: string; documentId: string; page?: number } }>();
-  const [demoAvailable, setDemoAvailable] = useState(() => readSession<boolean>('study-demo-mode') ?? false);
-  useEffect(() => {
-    if (!demoAvailable) return;
-    const controller = new AbortController();
-    void fetch('/api/health', { signal: controller.signal }).then(r => r.json()).then(data => {
-      if (data.demo !== true) { setDemoAvailable(false); writeSession('study-demo-mode', false); }
-    }).catch(() => {});
-    return () => controller.abort();
-  }, [demoAvailable]);
+  const demoAvailable = cloud?.demo ?? demo;
   const autoSavedReport = useRef('');
-  async function openOfflineDemo() {
-    try {
-      const response = await fetch('/api/health');
-      const data: unknown = await response.json();
-      if (!response.ok || typeof data !== 'object' || data === null || !('demo' in data) || data.demo !== true) {
-        window.alert('离线演示尚未启动，请先运行 npm run demo。');
-        return;
-      }
-      setDemoAvailable(true);
-      writeSession('study-demo-mode', true);
-      clearReference();
-      loadDemoDocument();
-      changePanel('ai');
-      setView('workspace');
-    } catch {
-      window.alert('无法连接本地服务，请先运行 npm run demo 后重试。');
-    }
+  function openOfflineDemo() {
+    if (!demoAvailable) return;
+    navigation.resetReader();
+    loadDemoDocument();
+    changePanel(homeMode);
+    setView('workspace');
   }
   // 报告完成即尝试落盘，保证刷新时能同时找回新资料、PDF 原件和当前报告。
   useEffect(() => {
@@ -100,37 +71,26 @@ function App({ cloud }: { cloud?: CloudSession }) {
     autoSavedReport.current = completed.id;
     void handleSaveWorkspace();
   }, [chat.records, hasNewDocuments, isSaving, isReadingFile, handleSaveWorkspace]);
-  const cardDisabled = Boolean(loadError) || isReadingFile || isSaving;
-  const [view, setView] = useState<'home' | 'workspace' | 'plan' | 'cards' | 'knowledge'>(() => {
+  const [view, setView] = useState<'home' | 'workspace' | 'search' | 'history'>(() => {
     const saved = readSession<string>('study-view');
-    if (cloud && saved === 'knowledge') return 'knowledge';
-    return saved === 'workspace' || saved === 'plan' || saved === 'cards' ? saved : 'home';
+    if (cloud && (saved === 'knowledge' || saved === 'search')) return 'search';
+    if (cloud && saved === 'history') return 'history';
+    return saved === 'workspace' ? saved : 'home';
   });
-  // 刷新后回到之前的页面；会话结束自动清除，不影响工作区存档。
   useEffect(() => { writeSession('study-view', view); }, [view]);
   const [homeRequest, setHomeRequest] = useState('');
+  const [searchSeed, setSearchSeed] = useState<{ query: string }>();
 
-  function openUnit(unit: PlanUnit) {
-    if (!plan || !documents.some(d => d.id === unit.documentId)) return;
-    openDocument(unit.documentId);
-    setSessionUnit(unit);
-    if (unit.pages) setPage(unit.documentId, unit.pages.from);
-    const goal = ['学习目标是' + plan.goal + '。', pageLabel(unit.pages), stages[unit.stage].prompt].filter(Boolean);
-    chat.prepareUnit(unit.documentId, unit.pages, goal.join(' '));
-    setIsLibraryOpen(false);
-    changePanel(unit.stage === 'recall' ? 'quiz' : 'ai');
-    setView('workspace');
+  function searchSources(question?: string) {
+    if (question?.trim()) setSearchSeed({ query: question.trim().slice(0, 300) });
+    setView('search');
   }
 
-  async function finishUnit() {
-    if (!plan || !currentUnit || isSaving || isReadingFile) return;
-    if (hasUnsavedChanges && !window.confirm('更新进度时会一并保存当前资料和笔记，继续吗？')) return;
-    const updated = plan.units.map(u => u === currentUnit ? { ...u, completedOn: localDay() } : u);
-    if (await savePlan({ ...plan, units: updated })) {
-      setView('plan');
-    } else {
-      window.alert('本次进度未保存，原计划仍在。请检查存储空间、连接和同步状态后重试。');
-    }
+  function showDocument(id: string, panel: 'ai' | 'notes' | 'lesson') {
+    openDocument(id);
+    setIsLibraryOpen(false);
+    changePanel(panel);
+    setView('workspace');
   }
 
   async function handleImportDocument(file: File) {
@@ -151,12 +111,14 @@ function App({ cloud }: { cloud?: CloudSession }) {
       return imported;
     }
 
-    chat.changeDraft(pendingRequest, imported.document.id);
+    navigation.resetReader();
+    const teach = view === 'home' && homeMode === 'lesson';
+    if (teach) navigation.explain(pendingRequest);
+    else chat.changeDraft(pendingRequest, imported.document.id);
     setHomeRequest('');
     setSearchQuery('');
-    clearReference();
-    setIsLibraryOpen(imported.document.format !== 'pdf');
-    changePanel('ai');
+    setIsLibraryOpen(!teach && imported.document.format !== 'pdf');
+    if (!teach) changePanel('ai');
     setView('workspace');
     return imported;
   }
@@ -188,7 +150,7 @@ function App({ cloud }: { cloud?: CloudSession }) {
   return (
     <div className="app-shell">
       <nav className="app-rail" aria-label="工作台工具">
-        <span className="app-brand" title="AI资料研读工作台">
+        <span className="app-brand" title="StudyNotes">
           研
         </span>
 
@@ -202,6 +164,7 @@ function App({ cloud }: { cloud?: CloudSession }) {
 
         <button
           type="button"
+          aria-current={view === 'workspace' || view === 'search' ? 'page' : undefined}
           aria-expanded={view === 'workspace' && isLibraryOpen}
           aria-controls="document-library"
           onClick={() => {
@@ -211,67 +174,52 @@ function App({ cloud }: { cloud?: CloudSession }) {
         >
           资料
         </button>
-        {cloud && <button type="button" aria-current={view === 'knowledge' ? 'page' : undefined}
-          onClick={() => setView('knowledge')}>知识库</button>}
-        <button type="button" aria-current={view === 'plan' ? 'page' : undefined}
-          disabled={isReadingFile || isSaving} onClick={() => setView('plan')}>计划</button>
-        <button type="button" aria-current={view === 'cards' ? 'page' : undefined}
-          onClick={() => setView('cards')}>复习{dueCards > 0 && <span aria-hidden="true" className="review-count">{dueCards}</span>}</button>
+        {cloud && <button type="button" aria-current={view === 'history' ? 'page' : undefined}
+          onClick={() => setView('history')}>学习历史</button>}
         {cloud && <button className="account-trigger" type="button" onClick={() => setAccountOpen(true)}>
-          账号<span>{workspace.saveConflict ? '有冲突' : isSaving ? '同步中' : hasUnsavedChanges ? '待同步' : '历史'}</span>
+          账号<span>{workspace.saveConflict ? '有冲突' : isSaving ? '同步中' : hasUnsavedChanges ? '待同步' : '已同步'}</span>
         </button>}
       </nav>
       {cloud && accountOpen && <AccountPanel cloud={cloud} workspace={workspace} onClose={() => setAccountOpen(false)}
-        onContinue={item => {
-          setAccountOpen(false);
-          openDocument(item.documentId);
-          setIsLibraryOpen(false);
-          if (item.kind === 'lesson') navigation.continueLesson(item.id);
-          else changePanel('ai');
-          setView('workspace');
-        }} />}
-      {editor && <Suspense fallback={<p role="status">正在打开制卡窗口…</p>}>
-        <FlashcardDialog question={editor.question} excerpt={editor.excerpt} documents={documents} selectedId={selectedId}
-          initialPage={pageNumbers[selectedId]} cards={cards} disabled={cardDisabled}
-          hasChanges={hasUnsavedChanges} onClose={() => setEditor(undefined)} onSave={saveCards} />
-      </Suspense>}
+        onHistory={() => { setAccountOpen(false); setView('history'); }} />}
 
       <div className={`app-main${view !== 'workspace' ? ' app-main--home' : ''}${demoAvailable ? ' app-main--demo' : ''}`}>
         {demoAvailable && <p className="demo-mode-banner" role="status">
-          离线演示：资料研读与互动课堂使用内置内容，笔记整理、随堂测验和 AI 拟题仍需配置密钥。
+          离线演示使用内置讲义和模拟语音。笔记整理与课后练习需要另行配置模型。
         </p>}
-        {cloud && <Activity mode={view === 'knowledge' ? 'visible' : 'hidden'}>
-          <Suspense fallback={<p role="status">正在打开知识库…</p>}>
-            <KnowledgePage workspace={workspace} modelBusy={chat.isReplying || isOrganizing || generatingQuiz || lessonBusy}
+        {cloud && view === 'history' && <Suspense fallback={<p role="status">正在打开学习历史…</p>}>
+          <HistoryPage workspace={workspace} onNote={id => showDocument(id, 'notes')}
+            onContinue={item => {
+              showDocument(item.documentId, item.kind === 'lesson' ? 'lesson' : 'ai');
+              if (item.kind === 'lesson') navigation.continueLesson(item.id);
+            }} />
+        </Suspense>}
+        {cloud && <Activity mode={view === 'search' ? 'visible' : 'hidden'}>
+          <Suspense fallback={<p role="status">正在打开资料检索…</p>}>
+            <KnowledgePage key={searchSeed?.query} workspace={workspace} seed={searchSeed}
+              modelBusy={chat.isReplying || isOrganizing || generatingQuiz || lessonWorking}
               onLibrary={() => { setIsLibraryOpen(true); setView('workspace'); }}
               onOpen={(id, mark) => {
-                openDocument(id);
-                setIsLibraryOpen(false);
+                showDocument(id, mark ? 'ai' : 'notes');
                 if (mark) setPage(id, mark.page, { id, ...mark });
-                changePanel(mark ? 'ai' : 'notes');
-                setView('workspace');
+              }}
+              onExplain={lessonBusy ? undefined : (hit, query, mark) => {
+                showDocument(hit.documentId, 'lesson');
+                setPage(hit.documentId, mark.page, { id: hit.documentId, ...mark });
+                chat.focusSource(hit.documentId, hit.page);
+                navigation.explain(query + '\n请结合这段原文逐步讲解：' + hit.text.slice(0, 400));
               }} />
           </Suspense>
         </Activity>}
-        {view === 'cards' && <Suspense fallback={<p role="status">正在打开复习页…</p>}>
-          <ReviewPage cards={cards} now={now} documents={documents} warning={loadError || cardWarning}
-            disabled={cardDisabled || !!editor} hasChanges={hasUnsavedChanges} onSave={saveCards}
-            onCreate={() => setEditor({})} onHome={() => setView('home')}
-            onSource={({ documentId, page }) => {
-              openDocument(documentId);
-              if (page) setPage(documentId, page);
-              setIsLibraryOpen(false);
-              setView('workspace');
-            }} />
-        </Suspense>}
-        {view === 'plan' && <Suspense fallback={<p role="status">正在打开学习计划…</p>}>
-          <StudyPlanPage dueCards={dueCards} onCards={() => setView('cards')} documents={documents} selectedId={selectedId} plan={plan}
-          warning={loadError || planWarning} disabled={isSaving || isReadingFile || Boolean(loadError)}
-          hasChanges={hasUnsavedChanges} onSave={savePlan} onOpen={openUnit}
-          onBack={() => setView(selectedDocument ? 'workspace' : 'home')} /></Suspense>}
         {view === 'home' && (
           <HomePage
-            plan={plan} onPlan={() => setView('plan')}
+            mode={homeMode} onMode={setHomeMode}
+            onReopen={cloud ? item => {
+              showDocument(item.documentId, 'lesson');
+              navigation.continueLesson(item.id);
+            } : undefined}
+            onSearch={cloud ? () => searchSources(homeRequest) : undefined}
+            onResume={lessonBusy ? () => { changePanel('lesson'); setView('workspace'); } : undefined}
             documents={workspace.recentDocuments}
             document={selectedDocument}
             request={homeRequest}
@@ -279,32 +227,39 @@ function App({ cloud }: { cloud?: CloudSession }) {
             onStart={() => {
               if (!selectedDocument || !homeRequest.trim() || chat.sourceError || chat.isReplying || agentDisabled) return;
               clearReference();
-              void chat.send(homeRequest);
+              if (homeMode === 'lesson') navigation.explain(homeRequest);
+              else void chat.send(homeRequest);
               setHomeRequest('');
               setIsLibraryOpen(false);
-              changePanel('ai');
+              changePanel(homeMode);
               setView('workspace');
             }}
-            disabled={agentDisabled || chat.isReplying}
+            disabled={agentDisabled || chat.isReplying || (lessonBusy && homeMode === 'lesson')}
             message={loadError || chat.sourceError || (workspace.awaitingSync && (saveMessage || '资料同步后即可开始研读')) || importMessage}
             onImport={handleImportDocument}
-            onLoadDemo={cloud && !cloud.demo ? undefined : () => void openOfflineDemo()}
-            onOpenDocument={(id) => {
-              openDocument(id);
-              setIsLibraryOpen(false);
-              changePanel('ai');
-              setView('workspace');
+            onLoadDemo={demoAvailable ? openOfflineDemo : undefined}
+            onOpenDocument={id => {
+              const active = lessonBusy && selectedId === id;
+              showDocument(id, active ? 'lesson' : homeMode);
+              if (!active && homeRequest.trim()) {
+                if (homeMode === 'lesson') navigation.explain(homeRequest);
+                else chat.changeDraft(homeRequest, id);
+                setHomeRequest('');
+              }
             }}
           />
         )}
         <header className="app-header" hidden={view !== 'workspace'}>
-          <h1>AI资料研读工作台</h1>
+          <h1>StudyNotes</h1>
           <p>{selectedDocument?.title ?? '请选择或导入学习资料'}</p>
-          {hasUnsavedChanges && <button type="button" className="finish-unit" disabled={isSaving || isReadingFile}
+          {hasUnsavedChanges && <button type="button" className="save-workspace" disabled={isSaving || isReadingFile}
             onClick={() => void handleSaveWorkspace()}>{isSaving ? '正在保存…' : '保存资料与笔记'}</button>}
           {(activePanel === 'ai' || activePanel === 'lesson') && saveMessage && <p role="status">{saveMessage}</p>}
-          {currentUnit && <button className="finish-unit" type="button" disabled={isSaving || isReadingFile}
-            onClick={finishUnit}><span>{stages[currentUnit.stage].name} · </span>完成任务 ✓</button>}
+          <div className="workspace-actions">
+            {cloud && <button type="button" onClick={() => searchSources()}>检索原文</button>}
+            {selectedDocument && activePanel !== 'quiz' && <button type="button"
+              onClick={() => { setIsLibraryOpen(false); changePanel('quiz'); }}>课后练习</button>}
+          </div>
         </header>
 
         <div
@@ -332,13 +287,14 @@ function App({ cloud }: { cloud?: CloudSession }) {
             onPage={page => { if (reading) setPage(reading.id, page); }}
             onBack={reference ? clearReference : undefined} />}
           <StudyPanels workspace={workspace} navigation={navigation} chat={chat} quiz={quiz}
-            visible={view === 'workspace'} isOrganizing={isOrganizing} onOrganizingChange={setIsOrganizing}
-            onLessonBusy={setLessonBusy} onImport={handleImportDocument} onCard={question => setEditor({ question })} />
+            visible={view === 'workspace' && !accountOpen && !suspended} lessonBusy={lessonBusy} lessonWorking={lessonWorking}
+            onSearch={cloud ? searchSources : undefined} onLessonWorking={setLessonWorking}
+            isOrganizing={isOrganizing} onOrganizingChange={setIsOrganizing}
+            onLessonBusy={setLessonBusy} onImport={handleImportDocument} />
         </div>
       </div>
       <SelectionNoteAction key={selectedId} enabled={view === 'workspace' && Boolean(selectedDocument) && !loadError && !isReadingFile}
-        onCreateCard={(text, targetId = selectedId, page) => setEditor({ excerpt: { text, documentId: targetId, page: page ?? pageNumbers[targetId] } })}
-        onOpenNotes={(targetId) => { if (targetId) selectDocument(targetId); changePanel('notes'); }}
+        onOpenNotes={(targetId) => { if (targetId) openDocument(targetId); changePanel('notes'); }}
         onAppend={workspace.appendNote} />
     </div>
   );

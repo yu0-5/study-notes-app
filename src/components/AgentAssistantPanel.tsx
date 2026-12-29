@@ -6,8 +6,11 @@ import type { LearningAgent, AgentRecord } from '../hooks/useAgentRun';
 import type { Evidence } from '../../shared/agent';
 import { MarkdownPreview } from './MarkdownPreview';
 import { AssistantWelcome } from './AssistantWelcome';
+import { SourceScope } from './SourceScope';
 import { LearningRequestComposer } from './LearningRequestComposer';
 import { useChatScroll } from '../hooks/useChatScroll';
+
+const showTrace = import.meta.env.DEV && new URLSearchParams(location.search).get('debug') === '1';
 
 function RunSteps({ record }: { record: AgentRecord }) {
   const steps = record.events.flatMap(e => {
@@ -22,7 +25,9 @@ function RunSteps({ record }: { record: AgentRecord }) {
   })}</ol></details>;
 }
 
-export function AgentAssistantPanel({ document, documents, agent, disabled, active, onImport, onRunStart, onPdfCitation }: {
+export function AgentAssistantPanel({ document, documents, agent, disabled, active, onImport, onRunStart, onPdfCitation, onExplain, onSearch }: {
+  onExplain?: (question: string) => void;
+  onSearch?: (question: string) => void;
   document: StudyDocument | undefined; documents: StudyDocument[]; agent: LearningAgent;
   disabled: boolean; active: boolean; onImport: DocumentImporter;
   onRunStart: () => void;
@@ -37,36 +42,16 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
   const scopeRef = useRef<HTMLDetailsElement>(null);
   const { viewportRef, contentRef, onScroll, showLatest, scrollToLatest, prepareForPrepend, preserveReadingPosition } = useChatScroll(document?.id ?? '', agent.records, active, expanded ? 0 : Math.max(0, agent.records.length - 10), true);
   const visible = expanded ? agent.records : agent.records.slice(-10);
-  const singlePdf = agent.scope.length === 1 && agent.scope[0].format === 'pdf' ? agent.scope[0] : undefined;
-  const range = singlePdf && agent.ranges?.[singlePdf.id];
-  const pageLabel = range && singlePdf.firstPage
-    ? '第 ' + (range.from === range.to ? range.from : range.from + '–' + range.to) + ' 页'
-    : '选择页码';
   function closeCitation() {
     preserveReadingPosition();
     setOpened(null);
     citationTriggerRef.current?.focus({ preventScroll: true });
   }
-  return <section className="ai-assistant-panel" aria-label="AI 学习助手">
+  return <section className="ai-assistant-panel" aria-label="快速解答">
     <div className="agent-context-bar">
-    <details className="agent-scope" ref={scopeRef}><summary>本次研读 · {agent.scope.length} 份资料
-      {agent.scope.some(d => d.format === 'pdf') && <span> · {pageLabel}</span>}</summary>
-      <fieldset disabled={disabled || agent.isReplying}><legend>选择一起研读的资料</legend>{documents.map(d => <label key={d.id}>
-        <input type="checkbox" checked={agent.scope.some(s => s.id === d.id)} disabled={d.id === document?.id}
-          onChange={() => agent.toggleDocument(d.id)} />{d.title}{d.id === document?.id ? '（当前资料）' : ''}
-      </label>)}
-      {agent.scope.map(d => {
-        if (!d.pageCount) return null;
-        const range = agent.ranges?.[d.id] ?? { from: 1, to: d.pageCount };
-        return <div key={d.id} className="pdf-scope">
-          <span>{d.title} · 共 {d.pageCount} 页</span>
-          <label>起始页<input type="number" min={1} max={d.pageCount} value={range.from || ''}
-            onChange={e => agent.setRange(d.id, { ...range, from: Number(e.target.value) })} /></label>
-          <label>结束页<input type="number" min={1} max={d.pageCount} value={range.to || ''}
-            onChange={e => agent.setRange(d.id, { ...range, to: Number(e.target.value) })} /></label>
-        </div>;
-      })}</fieldset><p>选定文本会用于本次 AI 研读；讲解与引用不会自动写入笔记。</p>
-    </details>
+    <SourceScope agent={agent} document={document} documents={documents} disabled={disabled} scopeRef={scopeRef} />
+    {agent.draft.trim() && onSearch && <button className="assistant-latest" type="button"
+      onClick={() => onSearch(agent.draft)}>查找出处</button>}
     {showLatest && <button className="assistant-latest" type="button" onClick={scrollToLatest}>回到最新 ↓</button>}
     </div>
     <div className="chat-messages" aria-label="对话记录" tabIndex={0} ref={viewportRef} onScroll={onScroll}>
@@ -75,8 +60,8 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
         {!agent.records.length && <AssistantWelcome />}
         {visible.map(record => <article className="agent-run" data-message-id={record.id} key={record.id}>
           <div className="chat-question"><strong>你</strong><p>{record.goal}</p></div>
-          <StudyProgress record={record} />
-          <RunSteps record={record} />
+          <StudyProgress record={record} showTrace={showTrace} />
+          {showTrace && <RunSteps record={record} />}
           <SavedPassages record={record} />
           {record === agent.records.at(-1) && agent.canContinue && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { onRunStart(); void agent.continueLast(); }}>继续研读</button>}
           {record.report && (record.status === 'completed' || record.status === 'budget_exhausted') && <div className="agent-report" data-answer-start>
@@ -109,7 +94,11 @@ export function AgentAssistantPanel({ document, documents, agent, disabled, acti
               </section>}
             </section>)}
             {record.report.limitations.length > 0 && <details className="agent-limitations"><summary>资料边界</summary>{record.report.limitations.map((p, i) => <p key={i}>{p}</p>)}</details>}
-            {record.status === 'completed' && <p className="agent-completed">研读完成{record.model === 'demo-offline' ? ' · 离线演示' : ''}</p>}
+            {record.status === 'completed' && <footer className="agent-completed">
+              {onExplain && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying}
+                onClick={() => onExplain(record.goal)}>分步讲解这个问题 →</button>}
+              {record.model === 'demo-offline' && ' 离线演示'}
+            </footer>}
           </div>}
           {record.error && <p role={record.status === 'cancelled' ? 'status' : 'alert'}>{record.error}</p>}
           {record === agent.records.at(-1) && agent.canRetry && <button type="button" className="assistant-retry" disabled={disabled || agent.isReplying} onClick={() => { onRunStart(); void agent.retryLastReply(); }}>重试这条回答</button>}

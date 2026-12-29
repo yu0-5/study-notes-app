@@ -50,7 +50,8 @@ it('在已打开的原生对话框上方重登，原账号验证成功后恢复�
 });
 
 it.each(['focus', 'pageshow'])('收到 %s 时复核会话，发现其他标签已换号则锁定原工作区', async event => {
-  render(<AccountRoot />);
+  // 等待首次登录及事件监听完成，避免在草稿刚挂载时提前触发事件。
+  await act(async () => { render(<AccountRoot />); });
   await screen.findByLabelText('草稿');
   request.mockResolvedValueOnce(session({ id: 'b', email: 'b@example.org' }));
   fireEvent(window, new Event(event));

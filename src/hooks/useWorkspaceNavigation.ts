@@ -11,6 +11,8 @@ export function useWorkspaceNavigation(documents: StudyDocument[], selectedId: s
   const [isLibraryOpen, setIsLibraryOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<RightPanel>('ai');
   const [resumeId, setResumeId] = useState('');
+  const [lessonRequest, setLessonRequest] = useState<{ goal: string; version: number }>();
+  const [lessonVisited, setLessonVisited] = useState(false);
   const [referenceId, setReferenceId] = useState('');
   const [pageNumbers, setPageNumbers] = useState<Record<string, number>>({});
   const [focus, setFocus] = useState<Mark>();
@@ -19,12 +21,13 @@ export function useWorkspaceNavigation(documents: StudyDocument[], selectedId: s
   const chosen = target?.docId === selectedId ? target.block : undefined;
 
   function changePanel(panel: RightPanel) {
-    if (panel !== 'lesson') { setTarget(undefined); setResumeId(''); }
+    if (panel === 'lesson') setLessonVisited(true);
     setActivePanel(panel);
   }
 
   function teach(block: MaterialBlock) {
     setIsLibraryOpen(false);
+    setLessonRequest(undefined);
     setResumeId('');
     setTarget({ docId: selectedId, block });
     changePanel('lesson');
@@ -78,6 +81,8 @@ export function useWorkspaceNavigation(documents: StudyDocument[], selectedId: s
     clearReference();
     setResumeId('');
     setTarget(undefined);
+    setLessonRequest(undefined);
+    setLessonVisited(activePanel === 'lesson');
   }
 
   function forgetDocument(id: string) {
@@ -92,7 +97,15 @@ export function useWorkspaceNavigation(documents: StudyDocument[], selectedId: s
 
   return {
     isLibraryOpen, setIsLibraryOpen, activePanel, changePanel, chosen, teach,
-    resumeId, continueLesson(id: string) { setResumeId(id); changePanel('lesson'); },
+    resumeId, lessonRequest, lessonVisited,
+    continueLesson(id: string) { resetReader(); setResumeId(id); changePanel('lesson'); },
+    explain(goal: string) {
+      setResumeId('');
+      setTarget(undefined);
+      setLessonRequest(prev => ({ goal, version: (prev?.version ?? 0) + 1 }));
+      setIsLibraryOpen(false);
+      changePanel('lesson');
+    },
     releaseTarget: () => setTarget(undefined),
     reference, focus, pageNumbers, setPage, showPage, openSource, locate,
     clearReference, resetReader, forgetDocument,

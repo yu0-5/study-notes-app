@@ -14,7 +14,14 @@ it('正常模式首次打开是真实空态，演示讲义不会自动注入', (
   render(<App />);
   expect(screen.getByText('还没有资料，点击 ＋ 上传第一份学习材料。')).toBeDefined();
   expect(screen.queryByText('演示讲义：会计如何提供决策信息')).toBeNull();
-  expect(screen.getByRole('button', { name: /载入会计原理讲义/ })).toBeDefined();
+  expect(screen.queryByRole('button', { name: /载入会计原理讲义/ })).toBeNull();
+  expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+});
+
+it('只有服务端启用演示模式才可载入内置讲义', () => {
+  render(<App demo />);
+  fireEvent.click(screen.getByRole('button', { name: /载入会计原理讲义/ }));
+  expect(screen.getByRole('tab', { name: '快速解答' })).toBeDefined();
   expect(vi.mocked(fetch)).not.toHaveBeenCalled();
 });
 

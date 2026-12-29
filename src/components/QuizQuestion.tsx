@@ -1,6 +1,5 @@
 import { useId, useState } from 'react';
 import { letters, mistakeKey, type Choice, type Mistake, type QuizPaper, type SolvedQuestion } from '../../shared/quiz';
-type MakeCard = (question: SolvedQuestion) => void;
 type PageHandler = (page: number) => void;
 
 export function Options({ question, value, choose }: {
@@ -16,7 +15,7 @@ export function Options({ question, value, choose }: {
   </fieldset>;
 }
 
-export function Explanation({ question, picked, onPage, onCard }: { onCard: MakeCard; question: SolvedQuestion; picked: Choice; onPage: PageHandler }) {
+export function Explanation({ question, picked, onPage }: { question: SolvedQuestion; picked: Choice; onPage: PageHandler }) {
   const { answer, explanation, evidence, quote, options } = question;
   return <div className="quiz-detail">
     <strong className={picked === answer ? 'is-right' : 'is-wrong'}>
@@ -28,12 +27,10 @@ export function Explanation({ question, picked, onPage, onCard }: { onCard: Make
       {evidence.page ? <button type="button" onClick={() => onPage(evidence.page!)}>查看第 {evidence.page} 页 ↗</button>
         : <small>原文第 {evidence.lineStart}–{evidence.lineEnd} 行</small>}
     </blockquote>
-    <button type="button" onClick={() => onCard(question)}>制成闪卡</button>
   </div>;
 }
 
-export function Review({ item, onPage, onForget, disabled, onCard }: {
-  onCard: MakeCard;
+export function Review({ item, onPage, onForget, disabled }: {
   item: Mistake; onPage: PageHandler; onForget: (key: string) => void; disabled: boolean;
 }) {
   const [picked, setPicked] = useState<Choice>();
@@ -41,7 +38,7 @@ export function Review({ item, onPage, onForget, disabled, onCard }: {
   return <article>
     {checked && picked ? <>
       <h3>{item.question.stem}</h3>
-      <Explanation onCard={onCard} question={item.question} picked={picked} onPage={onPage} />
+      <Explanation question={item.question} picked={picked} onPage={onPage} />
       <button type="button" onClick={() => { setChecked(false); setPicked(undefined); }}>再练一次</button>
     </> : <>
       <Options question={item.question} value={picked} choose={setPicked} />

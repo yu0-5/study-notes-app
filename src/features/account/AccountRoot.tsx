@@ -5,7 +5,7 @@ import { bindAccount, jsonRequest } from '../../services/apiClient';
 import { openCloud, type CloudSession } from '../../services/cloudWorkspace';
 import './account.css';
 
-type Session = { enabled: boolean; user?: PublicUser };
+type Session = { enabled: boolean; demo?: boolean; user?: PublicUser };
 const reason = (error: unknown) => error instanceof Error ? error.message : '账号服务暂不可用';
 
 function SignIn({ previous, onReady }: { previous?: PublicUser; onReady: (user: PublicUser) => Promise<void> }) {
@@ -55,6 +55,7 @@ export function AccountRoot() {
   const [state, setState] = useState<'loading' | 'local' | 'login' | 'ready'>('loading');
   const [cloud, setCloud] = useState<CloudSession>();
   const [expired, setExpired] = useState(false);
+  const [demo, setDemo] = useState(false);
   const [error, setError] = useState('');
   async function open(user: PublicUser) {
     bindAccount(user, () => setExpired(true));
@@ -72,7 +73,7 @@ export function AccountRoot() {
       if (!response.ok) throw new Error('账号服务暂不可用');
       const session: Session = await response.json();
       if (!alive) return;
-      if (!session.enabled) setState('local');
+      if (!session.enabled) { setDemo(session.demo === true); setState('local'); }
       else if (!session.user) setState('login');
       else await open(session.user);
     }
@@ -105,13 +106,13 @@ export function AccountRoot() {
       document.removeEventListener('visibilitychange', verify);
     };
   }, [cloud, expired]);
-  if (state === 'local') return <App />;
+  if (state === 'local') return <App demo={demo} />;
   if (state === 'login') return <SignIn onReady={open} />;
   if (!cloud) return <main className="account-welcome">{error
     ? <div role="alert">{error} <button onClick={() => location.reload()}>重新连接</button></div>
     : <p role="status">正在打开学习工作台…</p>}</main>;
   return <>
-    <div className="account-host" inert={expired}><App cloud={cloud} /></div>
+    <div className="account-host" inert={expired}><App cloud={cloud} suspended={expired} /></div>
     {expired && <SignIn previous={cloud.user} onReady={async user => {
       bindAccount(user, () => setExpired(true));
       setExpired(false);

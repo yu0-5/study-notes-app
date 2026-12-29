@@ -15,9 +15,9 @@ it('自由输入与示例报告修改，示例保留原有诉求', () => {
   fireEvent.change(screen.getByRole('textbox', { name: '学习诉求' }), { target: { value: '给我代码例子' } });
   expect(input.onChange).toHaveBeenCalledWith('给我代码例子');
   view.rerender(<LearningRequestComposer {...input} value="给我代码例子" />);
-  fireEvent.click(screen.getByRole('button', { name: '面试准备' }));
+  fireEvent.click(screen.getByRole('button', { name: '举例说明' }));
   expect(input.onChange.mock.calls.at(-1)?.[0]).toContain('给我代码例子\n');
-  expect(input.onChange.mock.calls.at(-1)?.[0]).toContain('参考回答');
+  expect(input.onChange.mock.calls.at(-1)?.[0]).toContain('具体例子');
 });
 
 it('快捷问题重复点击不重复追加，并保留手写内容', () => {

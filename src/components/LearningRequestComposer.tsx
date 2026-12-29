@@ -4,7 +4,7 @@ import { AGENT_LIMITS } from '../../shared/agent';
 import type { DocumentImporter } from '../types/document';
 
 const suggestions = [
-  ['面试准备', '我想准备前端面试，请整理核心原理、常见追问，并给出参考回答。'],
+  ['举例说明', '请结合一个具体例子，解释资料里的核心概念。'],
   ['梳理重点', '请梳理这份资料的知识结构，标出重点和容易混淆的地方。'],
   ['从零理解', '我刚开始学习，请用通俗的语言和具体例子，循序渐进地讲解。'],
 ] as const;
@@ -96,8 +96,8 @@ export function LearningRequestComposer({
         <label className="sr-only" htmlFor={id}>学习诉求</label>
         <textarea ref={editorRef} id={id} value={value} disabled={controlsDisabled || inputDisabled}
           placeholder={home
-            ? '例如：我想准备前端面试，请结合例子讲清楚这份资料里的重点…'
-            : '告诉我你想怎么学：从零讲解、结合例子解释，或继续追问…'}
+            ? '例如，为什么这个公式的分母要减一？'
+            : '输入你的问题，或继续追问…'}
           aria-describedby={tooLong || count > 0 ? `${id}-hint` : undefined} aria-invalid={tooLong}
           onChange={(event) => onChange(event.target.value)}
           onKeyDown={(event) => {
@@ -121,12 +121,12 @@ export function LearningRequestComposer({
             </button>
             {attachmentTitle && <span className="request-attachment" title={attachmentTitle}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6v18h12V7zM14 3v5h5M9 12h6M9 16h6" /></svg>
-              {attachmentTitle}
+              <span>{attachmentTitle}</span>
             </span>}
           </div>
-          <button className={home ? 'request-submit request-submit--round' : 'request-submit'}
+          <button className="request-submit"
             type="submit" disabled={!canSubmit} aria-label={actionLabel} title={actionLabel}>
-            {!home && <span>{actionLabel}</span>}
+            <span>{actionLabel}</span>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg>
           </button>
         </div>

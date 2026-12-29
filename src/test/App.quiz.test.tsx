@@ -11,7 +11,7 @@ const docs = ['网络', '操作系统'].map((title, i) => ({ id: 'd' + i, title,
 const question = { stem: '哪项保证可靠传输？', options: ['TCP', 'IP', 'UDP', 'ARP'] };
 const id = '99165754-4612-4780-9267-5b317086e13b';
 const button = (name: string) => screen.getByRole('button', { name });
-const tab = () => fireEvent.click(screen.getByRole('tab', { name: '随堂测验' }));
+const practice = () => fireEvent.click(button('课后练习'));
 let source: QuizRequest['document'];
 let tamper: boolean;
 
@@ -35,8 +35,8 @@ afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); vi.un
 
 async function start() {
   render(<App />);
-  fireEvent.click(button('网络')); tab();
-  fireEvent.click(await screen.findByRole('button', { name: '生成测验' }));
+  fireEvent.click(button('网络')); practice();
+  fireEvent.click(await screen.findByRole('button', { name: '生成练习' }));
   await screen.findByText(question.stem);
   expect(screen.queryByText('使用确认机制')).toBeNull();
   expect(button('交卷判分')).toHaveProperty('disabled', true);
@@ -51,6 +51,7 @@ it('切换资料保留作答，错题按资料隔离并可保存、重做、移�
   expect(screen.getAllByRole('radio')[1]).toHaveProperty('checked', true);
   fireEvent.click(button('交卷判分'));
   await screen.findByText('0 分');
+  expect(screen.queryByRole('button', { name: '制成闪卡' })).toBeNull();
   expect(loadWorkspace().mistakes).toBeUndefined();
   fireEvent.click(button('保存错题及工作台'));
   await screen.findByText('资料、笔记与错题已保存到当前浏览器');
@@ -59,6 +60,7 @@ it('切换资料保留作答，错题按资料隔离并可保存、重做、移�
   fireEvent.click(button('网络')); fireEvent.click(button('错题本 · 1'));
   fireEvent.click(screen.getAllByRole('radio')[0]); fireEvent.click(button('核对答案'));
   expect(screen.getByText('回答正确')).toBeDefined();
+  expect(screen.queryByRole('button', { name: '制成闪卡' })).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(2);
   fireEvent.click(button('移出错题本')); fireEvent.click(button('保存错题及工作台'));
   await waitFor(() => expect(loadWorkspace().mistakes).toBeUndefined());
@@ -81,14 +83,14 @@ it('停止后不采纳迟到的试卷', async () => {
   let resolve!: (value: Response) => void;
   vi.mocked(fetch).mockReturnValueOnce(new Promise<Response>(done => { resolve = done; }));
   render(<App />);
-  fireEvent.click(button('网络')); tab();
-  fireEvent.click(await screen.findByRole('button', { name: '生成测验' }));
+  fireEvent.click(button('网络')); practice();
+  fireEvent.click(await screen.findByRole('button', { name: '生成练习' }));
   await waitFor(() => expect(fetch).toHaveBeenCalled());
   const { document } = JSON.parse(vi.mocked(fetch).mock.calls[0][1]!.body as string);
   fireEvent.click(button('停止出题'));
   await act(async () => { resolve(Response.json({ id, documentId: document.id, contentHash: document.contentHash, questions: [question] })); });
   expect(screen.queryByText(question.stem)).toBeNull();
-  expect(button('生成测验')).toBeDefined();
+  expect(button('生成练习')).toBeDefined();
 });
 
 it('错误的题目存档不会阻断资料或笔记读取', () => {
