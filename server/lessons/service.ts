@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentRunRequest } from '../../shared/agent.js';
 import type { LessonAction, LessonCue, LessonSnapshot } from '../../shared/lesson.js';
+import { cueSchema } from '../../shared/lesson.js';
 import { createCorpus, type Corpus } from '../agent/corpus.js';
-import { createLessonGraph, initialLesson, LessonConflict, type LessonState } from './graph.js';
+import { createLessonGraph, initialLesson, LessonConflict, type InterruptedReply, type LessonState } from './graph.js';
 import type { LessonModel } from './model.js';
 
 export class LessonHttpError extends Error {
@@ -20,6 +21,8 @@ type Session = {
   touched: number;
   actions: Set<string>;
   pending?: Operation;
+  preview?: { turn: number; cue: LessonCue; question: string; sentences: LessonCue[] };
+  interrupted?: InterruptedReply;
   media: Partial<Record<'tts' | 'asr', AbortController>>;
 };
 
@@ -29,6 +32,7 @@ const maxSessions = 16;
 export function createLessonService(model: LessonModel, acquire: () => (() => void) | null, voice: LessonSnapshot['voice']) {
   const sessions = new Map<string, Session>();
   let opening = 0;
+  let realtime = false;
 
   const closeMedia = (session: Session) => {
     Object.values(session.media).forEach(controller => controller.abort());
@@ -52,6 +56,7 @@ export function createLessonService(model: LessonModel, acquire: () => (() => vo
     const questionVisible = lesson.phase === 'checking' || (lesson.phase === 'listening' && lesson.returnTo === 'question'
       && lesson.current?.kind !== 'feedback');
     return {
+      ...(realtime ? { realtime: true as const } : {}),
       lessonId: id, title: lesson.title, revision, voice, phase: lesson.phase, turn: lesson.turn, step: lesson.step,
       total: lesson.segments.length, cue: lesson.current, question: questionVisible ? lesson.check?.prompt ?? null : null,
       lastPlayedId: lesson.lastPlayedId, limitations: lesson.limitations, outcome: lesson.outcome, latestAnswer: lesson.latestAnswer,
@@ -65,8 +70,9 @@ export function createLessonService(model: LessonModel, acquire: () => (() => vo
     finally { release(); }
   }
 
-  async function invoke(session: Session, action: LessonAction['action'] | { type: 'prepare' }, signal: AbortSignal) {
-    const graph = createLessonGraph(session.corpus, model, signal, run);
+  async function invoke(session: Session, action: LessonAction['action'] | { type: 'prepare' }, signal: AbortSignal,
+    onSentence?: (cue: LessonCue) => void) {
+    const graph = createLessonGraph(session.corpus, model, signal, run, onSentence, session.interrupted);
     const { lesson } = await graph.invoke({ lesson: session.lesson, action }, { signal, recursionLimit: 8 });
     signal.throwIfAborted();
     return lesson;
@@ -103,7 +109,8 @@ export function createLessonService(model: LessonModel, acquire: () => (() => vo
     } finally { opening--; }
   }
 
-  function send(id: string, envelope: LessonAction, requestSignal: AbortSignal): Promise<LessonSnapshot> {
+  function send(id: string, envelope: LessonAction, requestSignal: AbortSignal,
+    onSentence?: (cue: LessonCue) => void): Promise<LessonSnapshot> {
     const session = lookup(id);
     const { lesson } = session;
     const { action, actionId, turn, cueId } = envelope;
@@ -125,19 +132,56 @@ export function createLessonService(model: LessonModel, acquire: () => (() => vo
     if (session.actions.size >= 240 && type !== 'stop') throw new LessonHttpError(429, '本堂课已达到操作上限，请重新开课');
 
     if (type === 'interrupt' || type === 'stop') {
+      // Only the visible prefix of this exact pending action can inform a follow-up.
+      // The client supplies no text. This context never advances the lesson or enters its checkpoint.
+      const seen = action.type === 'interrupt' && action.preview;
+      const preview = session.preview;
+      if (seen && preview && session.pending?.id === seen.actionId && seen.index < preview.sentences.length) {
+        const parts = preview.sentences.slice(0, seen.index + 1);
+        session.interrupted = { question: preview.question, answer: parts.map(p => p.narration).join(''),
+          board: parts.flatMap(p => p.board) };
+      }
       session.pending?.controller.abort();
+      delete session.preview;
       closeMedia(session);
     }
     const controller = new AbortController();
     const signal = AbortSignal.any([requestSignal, controller.signal]);
-    const result = invoke(session, action, signal).then(next => {
+    // 借用本次操作的下一回合做预播。只有整次图调用提交后，才能确认播放、保存进度。
+    const publish = action.type === 'ask' && onSentence ? (sentence: LessonCue) => {
+      signal.throwIfAborted();
+      if (session.pending?.controller !== controller || sentence.kind !== 'reply') throw new LessonConflict('答疑回合已结束');
+      const previous = session.preview?.cue;
+      const speechParts = [...(previous?.speechParts ?? []), sentence.narration];
+      const cue = cueSchema.parse({ ...sentence, speechParts, narration: speechParts.join(''),
+        board: [...(previous?.board ?? []), ...sentence.board],
+        citations: [...(previous?.citations ?? []), ...sentence.citations] });
+      session.preview = { turn: turn + 1, cue, question: action.text,
+        sentences: [...(session.preview?.sentences ?? []), sentence] };
+      onSentence(sentence);
+    } : undefined;
+    const result = invoke(session, action, signal, publish).then(next => {
       if (session.pending?.controller !== controller) return snapshot(session);
-      if (next.turn !== lesson.turn || next.current?.id !== lesson.current?.id) closeMedia(session);
+      if (session.preview) {
+        const preview = session.preview;
+        if (next.turn !== preview.turn || next.current?.id !== preview.cue.id ||
+          next.current.narration !== preview.cue.narration ||
+          JSON.stringify(next.current.speechParts) !== JSON.stringify(preview.cue.speechParts)) {
+          throw new LessonConflict('答疑分句与最终讲稿不一致');
+        }
+        session.media.asr?.abort();
+        delete session.preview;
+      } else if (next.turn !== lesson.turn || next.current?.id !== lesson.current?.id) closeMedia(session);
+      if (type !== 'interrupt') delete session.interrupted;
       session.lesson = next;
       session.revision++;
       session.actions.add(actionId);
       return snapshot(session);
     }).catch(error => {
+      if (session.pending?.controller === controller && session.preview) {
+        delete session.preview;
+        closeMedia(session);
+      }
       if (controller.signal.aborted && !requestSignal.aborted && session.pending?.controller !== controller) return snapshot(session);
       if (error instanceof LessonConflict) throw new LessonHttpError(409, error.message);
       throw error;
@@ -151,24 +195,31 @@ export function createLessonService(model: LessonModel, acquire: () => (() => vo
     const session = lookup(id);
     const { lesson } = session;
     const correctPhase = mode === 'asr' ? lesson.phase === 'listening' : lesson.phase !== 'listening' && Boolean(lesson.current);
-    if (!correctPhase || lesson.turn !== turn || (lesson.current?.id ?? null) !== cueId) {
+    const preview = mode === 'tts' && session.preview?.turn === turn && session.preview.cue.id === cueId
+      ? session.preview.cue : null;
+    if (!preview && (!correctPhase || lesson.turn !== turn || (lesson.current?.id ?? null) !== cueId)) {
       throw new LessonHttpError(409, '这个语音回合已结束');
     }
     if (session.media[mode]) throw new LessonHttpError(409, '同一课堂已有语音请求');
     const controller = new AbortController();
     session.media[mode] = controller;
     const signal = AbortSignal.any([requestSignal, controller.signal]);
+    const release = () => { if (session.media[mode] === controller) delete session.media[mode]; };
+    signal.addEventListener('abort', release, { once: true });
     try {
-      const output = await operation(lesson.current, signal);
+      signal.throwIfAborted();
+      const output = await operation(preview ?? lesson.current, signal);
       signal.throwIfAborted();
       return output;
     } finally {
-      if (session.media[mode] === controller) delete session.media[mode];
+      signal.removeEventListener('abort', release);
+      release();
     }
   }
   function checkpoint(id: string) {
     const { input, lesson, revision } = lookup(id);
     return { input, lesson, revision };
   }
-  return { start, send, media, checkpoint, read: (id: string) => snapshot(lookup(id)) };
+  return { start, send, media, checkpoint, read: (id: string) => snapshot(lookup(id)),
+    enableRealtime: () => { realtime = true; } };
 }

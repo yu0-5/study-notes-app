@@ -14,6 +14,7 @@
 .lesson-panel, .lesson-panel > *, .lesson-history article { min-width: 0; }
 .lesson-panel, .lesson-history article { grid-template-columns: minmax(0, 1fr); }
 .lesson-cue, .lesson-interaction { padding: 11px 0; border-top: 1px solid #eae3f0; }
+.lesson-reading { background: #efe5ff; color: #47237c; border-radius: 3px; box-decoration-break: clone; }
 .lesson-cue p, .lesson-history p, .lesson-question, .lesson-utterance, .lesson-error { overflow-wrap: anywhere; line-height: 1.55; }
 .lesson-sources, .lesson-history, .lesson-limitations { font-size: .86rem; }
 .lesson-sources details { margin-top: 5px; }

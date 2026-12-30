@@ -101,5 +101,12 @@ export function createLessonRouter({ model, voice, acquire, history, authorize }
     const text = await service.media(guardId(req), 'asr', turn, cue || null, signal, (_current, inner) => voice.transcribe(audio, inner));
     res.json({ text });
   }, 23000));
-  return Object.assign(router, { attachSpeech: (server: Server) => attachLessonSpeech(server, service, voice, authorize) });
+  function attachSpeech(server: Server) {
+    service.enableRealtime();
+    attachLessonSpeech(server, service, voice, async (req, lessonId) => {
+      const identity = authorize ? await authorize(req, lessonId) : true;
+      return history && typeof identity !== 'string' ? false : identity;
+    }, archive);
+  }
+  return Object.assign(router, { attachSpeech });
 }

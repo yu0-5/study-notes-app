@@ -13,8 +13,9 @@ const deltaSchema = z.object({ model: z.string().min(1), choices: z.array(z.obje
   })).optional() }), finish_reason: z.string().nullable(),
 })).max(1), usage: z.object({ prompt_tokens: z.number().int().nonnegative().optional(), completion_tokens: z.number().int().nonnegative() }).nullish() });
 
-// 工具参数可以跨任意分片，只有正常结束并校验完整后才交给执行器。
-export function createAgentModelParser() {
+// 仅在指定唯一工具时允许增量读取参数。工具执行仍须等到整个响应通过 finish 校验。
+export function createAgentModelParser(observer?: { name: string; write: (delta: string) => void }) {
+  let observed = 0;
   let model = ''; let content = ''; let ended = false; let reason: string | null = null; let inputTokens: number | null = null; let outputTokens: number | null = null;
   const calls = new Map<number, { id: string; name: string; arguments: string }>();
   const parser = createSseParser(message => {
@@ -35,10 +36,16 @@ export function createAgentModelParser() {
       call.name += part.function?.name ?? ''; call.arguments += part.function?.arguments ?? '';
       if (call.id.length > 200 || call.name.length > 100 || call.arguments.length > 60000) throw new Error('工具参数超过长度限制');
       calls.set(part.index, call);
+      if (observer && (part.index !== 0 || !observer.name.startsWith(call.name))) throw new Error('流式工具调用与指定工具不符');
     }
     if (choice.finish_reason !== null) {
       if (!['stop', 'tool_calls'].includes(choice.finish_reason)) throw new Error('模型输出未完整结束或达到长度上限');
       reason = choice.finish_reason;
+    }
+    const selected = calls.get(0);
+    if (observer && selected?.id && selected.name === observer.name && selected.arguments.length > observed) {
+      observer.write(selected.arguments.slice(observed));
+      observed = selected.arguments.length;
     }
   });
   return { push: parser.push, finish(): ModelReply {
@@ -64,12 +71,14 @@ export const callAgentModel: AgentModel = async (messages, signal, maxTokens, op
 };
 
 export async function requestToolReply(messages: CompletionMessage[], signal: AbortSignal,
-  options: NonNullable<Parameters<typeof requestDeepSeekCompletion>[3]>) {
+  options: NonNullable<Parameters<typeof requestDeepSeekCompletion>[3]>, onArguments?: (delta: string) => void) {
   const response = await requestDeepSeekCompletion(messages, signal, true, options);
   if (!response.body || !response.headers.get('content-type')?.toLowerCase().startsWith('text/event-stream')) {
     await response.body?.cancel(); throw new Error('模型没有返回 SSE 数据流');
   }
-  const reader = response.body.getReader(); const parser = createAgentModelParser();
+  const reader = response.body.getReader();
+  const parser = createAgentModelParser(onArguments && options.toolChoice
+    ? { name: options.toolChoice.function.name, write: onArguments } : undefined);
   try {
     while (true) { signal.throwIfAborted(); const part = await reader.read(); signal.throwIfAborted(); if (part.done) break; parser.push(part.value); }
     signal.throwIfAborted(); return parser.finish();

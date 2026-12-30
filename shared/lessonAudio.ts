@@ -1,7 +1,26 @@
+import type { LessonCue } from './lesson.js';
+
 export const microphoneRate = 16000;
 export const maxRecordingSeconds = 12;
 export const frameBytes = microphoneRate * 2 / 5; // 200 ms, mono 16-bit PCM
 export const maxPcmBytes = microphoneRate * 2 * maxRecordingSeconds;
+
+// 只在完整句末切分，保留小数、行内标点和结尾引号。每段合成次数有上限。
+export function lessonSentences(cue: Pick<LessonCue, 'speechParts' | 'narration'>) {
+  if (cue.speechParts) return cue.speechParts;
+  const parts: string[] = [];
+  let start = 0;
+  for (const end of cue.narration.matchAll(/(?:[。！？!?]+|\.(?=\s|$))[”’」』）"]*\s*/gu)) {
+    const next = end.index + end[0].length;
+    if (parts.length === 7 || next === cue.narration.length) break;
+    const sentence = cue.narration.slice(start, next);
+    if (sentence.trim().length < 4) continue;
+    parts.push(sentence);
+    start = next;
+  }
+  parts.push(cue.narration.slice(start));
+  return parts;
+}
 
 // 只转换读法明确的常见记号，保留屏幕讲稿和引用的原始字符。
 const readings: Record<string, string> = {

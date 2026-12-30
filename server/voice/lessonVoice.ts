@@ -3,10 +3,13 @@ import { z } from 'zod';
 import { wavFromPcm } from '../../shared/lessonAudio.js';
 import { createStreamingAsr, streamingProfile, type StartRecognition } from './streamingAsr.js';
 
+type EmitPcm = (pcm: Buffer, rate: number) => void;
+
 export type LessonVoice = {
   mode: 'live' | 'windows' | 'demo' | 'unavailable';
   stream?: StartRecognition;
   synthesize: (text: string, signal: AbortSignal) => Promise<Buffer>;
+  synthesizeStream?: (text: string, signal: AbortSignal, emit: EmitPcm) => Promise<void>;
   transcribe: (wav: Buffer, signal: AbortSignal) => Promise<string>;
 };
 
@@ -15,11 +18,11 @@ const playbackRate = 24000;
 const asrResult = z.object({ result: z.object({ text: z.string() }) });
 const ttsFrame = z.object({ code: z.number(), data: z.string().nullish() });
 
-async function readTts(response: Response, signal: AbortSignal) {
+async function readTts(response: Response, signal: AbortSignal, emit: EmitPcm) {
   if (!response.body) throw new Error('语音合成没有返回音频');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  const pcm: Buffer[] = [];
+  let remainder: number | undefined;
   let partial = '';
   let size = 0;
   let done = false;
@@ -30,15 +33,20 @@ async function readTts(response: Response, signal: AbortSignal) {
     if (packet.code === 20000000) { done = true; return; }
     if (done || packet.code !== 0) throw new Error('语音合成服务未正常完成');
     if (!packet.data) return;
-    const bytes = Buffer.from(packet.data, 'base64');
+    let bytes = Buffer.from(packet.data, 'base64');
     size += bytes.length;
     if (size > 8 * 1024 * 1024) throw new Error('语音片段超出大小限制');
-    pcm.push(bytes);
+    if (remainder !== undefined) bytes = Buffer.concat([Buffer.of(remainder), bytes]);
+    remainder = bytes.length % 2 ? bytes.at(-1) : undefined;
+    if (bytes.length >= 2) emit(bytes.subarray(0, bytes.length & ~1), playbackRate);
   };
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
   try {
     while (!done) {
       signal.throwIfAborted();
       const chunk = await reader.read();
+      signal.throwIfAborted();
       partial += decoder.decode(chunk.value, { stream: !chunk.done });
       const lines = partial.split('\n');
       partial = lines.pop() ?? '';
@@ -47,8 +55,11 @@ async function readTts(response: Response, signal: AbortSignal) {
       if (chunk.done) { consume(partial); break; }
     }
     if (!done || !size || size % 2) throw new Error('语音合成输出不完整');
-    return Buffer.from(wavFromPcm(Buffer.concat(pcm, size), playbackRate));
-  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
 }
 
 export function createVolcengineVoice(config: {
@@ -64,22 +75,28 @@ export function createVolcengineVoice(config: {
   const headers = (resource: string) => ({
     'Content-Type': 'application/json', 'X-Api-Key': key, 'X-Api-Resource-Id': resource, 'X-Api-Request-Id': randomUUID(),
   });
+  const synthesizeStream = async (text: string, outerSignal: AbortSignal, emit: EmitPcm) => {
+    const signal = AbortSignal.any([outerSignal, AbortSignal.timeout(25000)]);
+    const response = await fetcher(upstream + '/tts/unidirectional', {
+      method: 'POST', headers: headers(config.ttsProfile || 'seed-tts-2.0'), signal,
+      body: JSON.stringify({ user: { uid: 'studynotes-lesson' },
+        req_params: { text, speaker, audio_params: { format: 'pcm', sample_rate: playbackRate } } }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      if (response.status === 403) throw new Error('火山引擎拒绝合成，请检查当前项目是否开通语音合成 2.0 和所选音色');
+      throw new Error('语音合成服务不可用，请检查资源和音色权限');
+    }
+    return readTts(response, signal, emit);
+  };
   return {
     mode: 'live',
     stream,
-    async synthesize(text, outerSignal) {
-      const signal = AbortSignal.any([outerSignal, AbortSignal.timeout(25000)]);
-      const response = await fetcher(upstream + '/tts/unidirectional', {
-        method: 'POST', headers: headers(config.ttsProfile || 'seed-tts-2.0'), signal,
-        body: JSON.stringify({ user: { uid: 'studynotes-lesson' },
-          req_params: { text, speaker, audio_params: { format: 'pcm', sample_rate: playbackRate } } }),
-      });
-      if (!response.ok) {
-        await response.body?.cancel();
-        if (response.status === 403) throw new Error('火山引擎拒绝合成，请检查当前项目是否开通语音合成 2.0 和所选音色');
-        throw new Error('语音合成服务不可用，请检查资源和音色权限');
-      }
-      return readTts(response, signal);
+    synthesizeStream,
+    async synthesize(text, signal) {
+      const pcm: Buffer[] = [];
+      await synthesizeStream(text, signal, bytes => pcm.push(bytes));
+      return Buffer.from(wavFromPcm(Buffer.concat(pcm), playbackRate));
     },
     async transcribe(wav, outerSignal) {
       const signal = AbortSignal.any([outerSignal, AbortSignal.timeout(18000)]);
@@ -105,6 +122,26 @@ export function createVolcengineVoice(config: {
       return asrResult.parse(await response.json()).result.text.trim().slice(0, 1200);
     },
   };
+}
+
+// Windows 语音有额外的 RIFF 元数据，不能按固定的 44 字节 WAV 头切片。
+export async function streamSentence(voice: LessonVoice, text: string, signal: AbortSignal, emit: EmitPcm) {
+  signal.throwIfAborted();
+  if (voice.synthesizeStream) return voice.synthesizeStream(text, signal, emit);
+  const wav = await voice.synthesize(text, signal);
+  signal.throwIfAborted();
+  let rate = 0;
+  for (let offset = 12; offset + 8 <= wav.length;) {
+    const chunk = wav.toString('ascii', offset, offset + 4);
+    const length = wav.readUInt32LE(offset + 4);
+    const start = offset + 8;
+    if (start + length > wav.length) break;
+    if (chunk === 'fmt ' && length >= 16 && wav.readUInt16LE(start) === 1
+      && wav.readUInt16LE(start + 2) === 1 && wav.readUInt16LE(start + 14) === 16) rate = wav.readUInt32LE(start + 4);
+    if (chunk === 'data' && rate && length && !(length % 2)) return emit(wav.subarray(start, start + length), rate);
+    offset = start + length + length % 2;
+  }
+  throw new Error('无法播放合成的音频');
 }
 
 const demoAudio = (() => {

@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { PrismaClient } from '@prisma/client';
 import { chromium, type Page } from 'playwright-core';
+import { unpackAudio, type LiveClientMessage, type LiveServerMessage } from '../shared/lessonLive.js';
 import { demoDocuments } from '../src/data/demoDocuments.js';
 import { olsPdf } from './olsFixture.mjs';
 import { checkKnowledge } from './checkKnowledge.js';
@@ -165,23 +166,63 @@ try {
   assert.equal(await a.locator('.study-metrics,.agent-steps').count(), 0);
   await a.getByRole('button', { name: /分步讲解这个问题/ }).click();
   assert.equal(await a.locator('#lesson-goal').inputValue(), '讲解会计的确认、计量和传递');
+  const spoken: Extract<LiveClientMessage, { type: 'tts.start' }>[] = [];
+  const completed: number[] = [];
+  const packets = new Map<number, number>();
+  a.on('websocket', socket => {
+    if (!socket.url().endsWith('/live')) return;
+    socket.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      const message: LiveClientMessage = JSON.parse(payload);
+      if (message.type === 'tts.start') spoken.push(message);
+    });
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload === 'string') {
+        const message: LiveServerMessage = JSON.parse(payload);
+        if (message.type === 'tts.end') completed.push(message.streamId);
+      } else {
+        const { streamId } = unpackAudio(payload);
+        packets.set(streamId, (packets.get(streamId) ?? 0) + 1);
+      }
+    });
+  });
   await button(a, '开始讲解').click();
   await button(a, '本段已读完').click();
   await a.locator('.lesson-header').getByText(/第 2/).waitFor();
   await a.bringToFront();
-  let audioCount = 0;
+  let httpAudioCount = 0;
   a.on('response', response => {
-    if (response.url().includes('/api/lessons/') && response.headers()['content-type']?.startsWith('audio/')) audioCount++;
+    if (response.url().includes('/api/lessons/') && response.headers()['content-type']?.startsWith('audio/')) httpAudioCount++;
+  });
+  // Observe the first device clock only. Each subsequent source is a short PCM frame.
+  const elapsed = await a.evaluateHandle(() => {
+    const proto = AudioBufferSourceNode.prototype;
+    const start = proto.start;
+    const clock: { context?: BaseAudioContext; began: number } = { began: 0 };
+    proto.start = function (...args) {
+      proto.start = start;
+      clock.context = this.context;
+      clock.began = this.context.currentTime;
+      return start.apply(this, args);
+    };
+    return clock;
   });
   await button(a, '开启声音').click();
   await a.getByText('正在播报', { exact: true }).waitFor();
+  await a.waitForFunction(clock => clock.context && clock.context.currentTime - clock.began > 1.1, elapsed);
+  await elapsed.dispose();
+  assert.deepEqual(spoken.map(item => item.index), [0, 1]);
+  assert.deepEqual(completed, spoken.map(item => item.streamId));
+  assert.ok(completed.every(id => (packets.get(id) ?? 0) > 1));
   await a.getByRole('tab', { name: '我的笔记' }).click();
   await a.getByRole('tab', { name: '互动讲解' }).click();
   await button(a, '继续播放').click();
-  await a.getByText(/^正在(?:播报|续播)/).waitFor();
+  const resumed = await a.getByText(/^正在续播/).innerText();
+  assert.ok(Number(resumed.match(/第\s*([\d.]+)\s*秒/)?.[1]) > 0);
   await button(a, '关闭声音').click();
-  assert.equal(audioCount, 1);
-  console.log('PASS browser Web Audio pause, explicit replay of cached segment, one offline audio response');
+  assert.equal(spoken.length, 2, '续播缓存的两句时不应重新请求合成');
+  assert.equal(httpAudioCount, 0);
+  console.log('PASS browser Web Audio pause and resume from cached PCM, two streamed demo sentences without HTTP audio');
   const history = (await (await a.request.get(base + '/api/history', { headers })).json()).items;
   const lesson = history.find((h: {kind:string}) => h.kind === 'lesson');
   const report = history.find((h: {kind:string}) => h.kind === 'report');

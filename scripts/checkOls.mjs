@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import { chromium } from 'playwright-core';
@@ -40,38 +40,128 @@ if (live) {
 }
 const vision = liveVision ? createArkVision({ apiKey: process.env.VISION_API_KEY, model: process.env.VISION_MODEL })
   : { transcribe: async () => scan };
+let replyFinishedAt;
+const model = {
+  ...(live ? deepSeekLessonModel : fixture),
+  async reply(input, signal, emit) {
+    if (live) {
+      const answer = await deepSeekLessonModel.reply(input, signal, emit);
+      replyFinishedAt = Date.now();
+      return answer;
+    }
+    const answer = await fixture.reply();
+    if (!emit) return answer;
+    const [first, second] = answer.narration.split(/(?<=。)/u);
+    const extra = { kind:'note', id:'second', label:'相同的列不能唯一确定系数' };
+    emit({ ...answer, narration:first });
+    // Hold the remainder until the actual React view renders the first sentence.
+    await page.locator('.lesson-cue').filter({ hasText:first }).waitFor();
+    signal.throwIfAborted();
+    emit({ ...answer, narration:second, board:[extra] });
+    replyFinishedAt = Date.now();
+    return { ...answer, board:[...answer.board, extra] };
+  },
+};
 const app = express();
 const secret = randomUUID();
-app.use((req, res, next) => req.get('X-OLS-Test') === secret ? next() : res.sendStatus(403));
+const allowed = req => req.headers.cookie === 'ols-test=' + secret;
+app.use((req, res, next) => allowed(req) ? next() : res.sendStatus(403));
+app.get('/api/account/session', (_, res) => res.json({ enabled:false }));
 app.use(createPdfVisionRouter(vision));
 app.use(express.json({limit:'512kb'}));
-app.use(createLessonRouter({ model: live ? deepSeekLessonModel : fixture, voice:createVolcengineVoice({}), acquire:() => () => {} }));
+const router = createLessonRouter({ model, voice:createVolcengineVoice({}), acquire:() => () => {}, authorize:async req => allowed(req) });
+app.use(router);
 app.use(express.static('dist'));
 const browser = await chromium.launch(process.env.BROWSER_PATH ? { executablePath:process.env.BROWSER_PATH } : { channel:'msedge' });
 const server = app.listen(0, '127.0.0.1');
+router.attachSpeech(server);
 await once(server, 'listening');
-const page = await browser.newPage({ viewport:{width:1440,height:940}, extraHTTPHeaders:{'X-OLS-Test':secret} });
+const page = await browser.newPage({ viewport:{width:1440,height:940}, permissions:[] });
 const origin = 'http://127.0.0.1:' + server.address().port;
+await page.context().addCookies([{ name:'ols-test', value:secret, url:origin, httpOnly:true, sameSite:'Strict' }]);
 await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
 page.setDefaultTimeout(15000);
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
+const commands = new EventEmitter();
+page.on('websocket', socket => {
+  if (!socket.url().endsWith('/live')) return;
+  const pending = new Map();
+  socket.on('framesent', ({ payload }) => {
+    if (typeof payload !== 'string') return;
+    const message = JSON.parse(payload);
+    if (message.type !== 'action') return;
+    const { actionId, turn, action } = message.envelope;
+    pending.set(actionId, { type:action.type, turn, start:Date.now(), sentences:[] });
+  });
+  socket.on('framereceived', ({ payload }) => {
+    if (typeof payload !== 'string') return;
+    const frame = JSON.parse(payload);
+    const trace = pending.get(frame.actionId);
+    if (!trace) return;
+    if (frame.type === 'sentence') {
+      trace.sentences.push({ ...frame, at:Date.now() });
+    } else if (frame.type === 'snapshot' || frame.type === 'error') {
+      pending.delete(frame.actionId);
+      commands.emit(trace.type, { trace, frame, end:Date.now() });
+    }
+  });
+});
+page.on('response', response => {
+  if (response.url().endsWith('/actions') && response.request().method() === 'POST') {
+    commands.emit(response.request().postDataJSON().action.type, { response });
+  }
+});
 const button = name => page.getByRole('button', {name, exact:true});
+async function command(name, type) {
+  const [[{ response, trace, frame, end }]] = await Promise.all([
+    once(commands, type, { signal:AbortSignal.timeout(95000) }), button(name).click(),
+  ]);
+  if (response) {
+    console.log(type, 'HTTP fallback, no streamed sentences');
+    if (!response.ok()) throw new Error(name + ' HTTP ' + response.status() + ' ' + (await response.json()).message);
+    return response.json();
+  }
+  if (frame.type === 'error') throw new Error(name + ' WebSocket ' + frame.message);
+  const { lesson } = frame;
+  assert.equal(lesson.turn, trace.turn + 1);
+  const { sentences, start } = trace;
+  if (type === 'ask') {
+    if (!sentences.length) console.log('ask WebSocket snapshot only, no streamed sentences');
+    else {
+      const first = sentences[0].at;
+      console.log('ask WebSocket', { sentences:sentences.length, firstMs:first-start, modelDoneMs:replyFinishedAt-start,
+        snapshotMs:end-start, browserReceivedBeforeModelDone:first < replyFinishedAt });
+      sentences.forEach((s, i) => {
+        assert.equal(s.index, i);
+        assert.equal(s.turn, lesson.turn);
+        assert.equal(s.cue.id, lesson.cue.id);
+        assert.equal(s.cue.kind, 'reply');
+        review({ cue:s.cue }, false);
+      });
+      assert.deepEqual(sentences.map(s => s.cue.narration), lesson.cue.speechParts);
+      assert.equal(lesson.cue.speechParts.join(''), lesson.cue.narration);
+      assert.deepEqual(sentences.flatMap(s => s.cue.board), lesson.cue.board);
+    }
+    if (!live) assert.equal(sentences.length, 2);
+  }
+  return lesson;
+}
 async function click(name) {
-  const endpoint = { '发送并识别 1 页':'**/api/pdf/recognize', '开始讲解':'**/api/lessons',
-    '发送提问':'**/actions', '提交答案':'**/actions' }[name];
+  if (name === '发送提问') return command(name, 'ask');
+  if (name === '提交答案') return command(name, 'answer');
+  const endpoint = { '发送并识别 1 页':'**/api/pdf/recognize', '开始讲解':'**/api/lessons' }[name];
   if (!endpoint) return button(name).click();
   const [response] = await Promise.all([
-    page.waitForResponse(r => r.url().endsWith(endpoint.slice(2)) && r.request().method() === 'POST' &&
-      (name !== '发送提问' || r.request().postDataJSON().action.type === 'ask'), { timeout:95000 }),
+    page.waitForResponse(r => r.url().endsWith(endpoint.slice(2)) && r.request().method() === 'POST', { timeout:95000 }),
     button(name).click(),
   ]);
   if (!response.ok()) throw new Error(name + ' HTTP ' + response.status() + ' ' + (await response.json()).message);
   return response.json();
 }
 // Only the synthetic classroom's student-facing text is used for manual review.
-function review(lesson) {
-  if (live) console.log(lesson.cue.id, lesson.cue.narration);
+function review(lesson, print = live) {
+  if (print) console.log(lesson.cue.id, lesson.cue.narration);
   for (const { evidence, quote } of lesson.cue.citations) {
     assert.equal(evidence.page, 2);
     assert(evidence.text.includes(quote));

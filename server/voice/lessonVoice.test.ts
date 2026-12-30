@@ -2,6 +2,26 @@
 import { expect, it, vi } from 'vitest';
 import { createVolcengineVoice } from './lessonVoice.js';
 
+it('合成尚未结束时即交付可播放样本，跨包拼合半个采样并在取消后丢弃尾帧', async () => {
+  const encoder = new TextEncoder();
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  const voice = createVolcengineVoice({ apiKey: 'test', speaker: 'test' }, async () =>
+    new Response(new ReadableStream({ start(controller) { source = controller; } })));
+  const push = (data: number[]) => source.enqueue(encoder.encode(
+    'data: ' + JSON.stringify({ code: 0, data: Buffer.from(data).toString('base64') }) + '\n'));
+  const emit = vi.fn();
+  const controller = new AbortController();
+  const done = voice.synthesizeStream!('分片讲解', controller.signal, emit);
+  push([1, 0, 2]);
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledWith(Buffer.from([1, 0]), 24000));
+  push([0, 3, 0]);
+  await vi.waitFor(() => expect(emit).toHaveBeenLastCalledWith(Buffer.from([2, 0, 3, 0]), 24000));
+  push([4, 0]);
+  controller.abort();
+  await expect(done).rejects.toThrow();
+  expect(emit).toHaveBeenCalledTimes(2);
+});
+
 it('火山适配器从任意分片拼出 PCM，并校验语音识别服务的应用状态码', async () => {
   const encoder = new TextEncoder();
   const fake = vi.fn<typeof fetch>()

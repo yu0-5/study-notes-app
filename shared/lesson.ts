@@ -49,15 +49,18 @@ export type LessonReply = z.infer<typeof replySchema>;
 export type LessonGrade = z.infer<typeof gradeSchema>;
 export type BoardItem = z.infer<typeof boardItem>;
 
-const cueSchema = replySchema.extend({
+export const cueSchema = replySchema.extend({
   id,
   kind: z.enum(['main', 'reply', 'question', 'feedback']),
+  speechParts: z.array(text(440)).min(1).max(8).optional(),
   citations: z.array(citationInput.extend({ evidence: evidenceSchema })).max(3),
-}).refine(cue => cue.board.every(item => item.kind !== 'highlight' ||
+}).refine(cue => !cue.speechParts || cue.speechParts.join('') === cue.narration, '口述分句与讲稿不一致')
+  .refine(cue => cue.board.every(item => item.kind !== 'highlight' ||
   cue.citations.some(c => c.quote.includes(item.quote))), '高亮必须来自本段引文');
 export type LessonCue = z.infer<typeof cueSchema>;
 
 export const lessonSnapshotSchema = z.object({
+  realtime: z.literal(true).optional(),
   lessonId: z.uuid(),
   title: text(100),
   phase: z.enum(['presenting', 'listening', 'explaining', 'checking', 'completed', 'stopped']),
@@ -80,7 +83,10 @@ export const lessonActionSchema = z.object({
   turn: z.number().int().positive(),
   cueId: id.nullable(),
   action: z.discriminatedUnion('type', [
-    z.object({ type: z.enum(['played', 'interrupt', 'resume', 'skip', 'stop']) }).strict(),
+    z.object({ type: z.enum(['played', 'resume', 'skip', 'stop']) }).strict(),
+    z.object({ type: z.literal('interrupt'), preview: z.object({
+      actionId: z.uuid(), index: z.number().int().min(0).max(2),
+    }).strict().optional() }).strict(),
     z.object({ type: z.literal('ask'), text: text(1200) }).strict(),
     z.object({ type: z.literal('answer'), text: text(1200) }).strict(),
   ]),

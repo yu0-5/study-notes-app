@@ -153,7 +153,11 @@ npm.cmd run demo
 
 正常模式使用 `MODEL_API_KEY`、`MODEL_BASE_URL` 和 `MODEL_NAME` 配置课堂模型。云端语音默认使用豆包流式语音识别 2.0 小时版（`VOICE_ASR_PROFILE=volc.seedasr.sauc.duration`）及语音合成 2.0 字符版（`VOICE_TTS_PROFILE=seed-tts-2.0`）。先前使用极速版的用户可保留 `volc.bigasr.auc_turbo`，该模式在发言结束后整句转写。
 
-麦克风开启后由浏览器本地检测开口。检测到语音时先停播，再为当前发言建立 WebSocket，分包发送单声道 16 kHz PCM。Express 校验课堂、回合与段落，使用后端密钥连接[双向流式识别接口](https://docs.volcengine.com/docs/doubao-voice/large-model-streaming-automatic-speech-recognition-api-1?lang=zh)。中间字幕只用于显示，最终转写才交给课堂答疑或判分。停止课堂或取消发言会关闭识别连接。部署代理需允许 `/api/lessons/:id/speech` 的 WebSocket 升级并保留原始 Host 和 Origin。
+开课与恢复历史使用 HTTP。进入课堂后，浏览器通过一条 `/api/lessons/:id/live` WebSocket 收发控制动作、语音、板书和进度快照。部署代理需允许这个路径和兼容入口 `/api/lessons/:id/speech` 升级，并保留原始 Host 和 Origin。连接中断会暂停声音并关闭麦克风。重连先同步服务端进度，已发送的问题和录音不会自动重发。连续四次重连失败后仍可通过 HTTP 阅读、提问和推进课堂。
+
+麦克风开启后由浏览器本地检测开口。开口立即停止当前播放，分包发送单声道 16 kHz PCM。Express 校验课堂、回合与段落，使用后端密钥连接[双向流式识别接口](https://docs.volcengine.com/docs/doubao-voice/large-model-streaming-automatic-speech-recognition-api-1?lang=zh)。中间字幕只用于显示，最终转写才交给课堂答疑或判分。
+
+主讲计划和理解检查先完成整体校验。插话答疑支持模型逐句输出，每句通过讲稿、板书和引文校验后即可合成。开启声音时，浏览器用 Web Audio 播放逐批到达的 PCM，按实际听到的句子更新高亮和板书。一次答疑最多三句。已完整合成的句子可以在本次课堂内复用，中途取消的半句可能需要重新合成。分句合成会增加请求次数，请留意供应商额度。
 
 ### 语音配置和排查
 
@@ -162,7 +166,7 @@ npm.cmd run demo
 - 打开 [/api/health](http://127.0.0.1:5173/api/health) 查看 `voice`。值为 `live` 代表已选云服务，授权仍需实际调用验证。`windows` 为本机中文语音，`demo` 为固定测试音频，`unavailable` 为文字课堂。
 - 首次测试戴上耳机，在第二段开启麦克风和声音，开口提问并观察板书是否暂停。再用外放复测，确认讲稿不会变成提问。检测到与正在播放的讲稿相同的长片段时，课堂会关闭麦克风并续讲，避免反复触发。每次发言最多录制 12 秒。
 
-活动课堂空闲 30 分钟后失效，切走课堂面板会停止当前会话。浏览器模式下的课堂随进程结束。账号模式会另存教学进度，在“学习历史”选择未完成的课堂，点“继续这堂课”，再点“从上次进度继续”。可用 `node node_modules/vitest/vitest.mjs run server/routes/lessons.test.ts server/lessons server/voice src/features/lesson` 复跑课堂和语音适配器回归。
+活动课堂空闲 30 分钟后失效。切到笔记会暂停声音、关闭麦克风，回到课堂后可手动续播。浏览器模式下的课堂随后端进程结束。账号模式会另存教学进度，在“学习历史”选择未完成的课堂，点“继续这堂课”，再点“从上次进度继续”。可用 `node node_modules/vitest/vitest.mjs run server/routes/lessons.test.ts server/routes/lessonLive.test.ts server/lessons server/voice src/features/lesson` 复跑课堂和语音适配器回归。
 
 ## 使用 Agent
 
@@ -257,7 +261,7 @@ study-notes-app/
 | 查看笔记或报告的出处 | [useWorkspaceNavigation](src/hooks/useWorkspaceNavigation.ts) | [PdfReader](src/components/PdfReader.tsx) 渲染页面，[PdfOverlay](src/components/PdfOverlay.tsx) 标出区域 |
 | 切换右侧四个面板 | [StudyPanels](src/components/StudyPanels.tsx) | [RightWorkspace](src/components/RightWorkspace.tsx) 负责页签、键盘和焦点 |
 | 发起研读、停止或重试 | [useAgentRun](src/hooks/useAgentRun.ts) → [agentApi](src/services/agentApi.ts) | [agentRuns](server/routes/agentRuns.ts) → [runtime](server/agent/runtime.ts) → [tools](server/agent/tools.ts)，事件经 [SSE 解析器](shared/sse.ts) 返回 |
-| 打断、答疑、续讲 | [useLesson](src/features/lesson/useLesson.ts) → [lessonApi](src/features/lesson/lessonApi.ts) | [课堂会话](server/lessons/service.ts) 校验动作，[课堂图](server/lessons/graph.ts) 推进教学阶段 |
+| 打断、答疑、续讲 | [useLesson](src/features/lesson/useLesson.ts) → [实时连接](src/features/lesson/liveClass.ts) 和 [分片播放器](src/features/lesson/pcmPlayer.ts) | [课堂网关](server/routes/lessonLive.ts) 收发帧，[课堂会话](server/lessons/service.ts) 校验动作，[课堂图](server/lessons/graph.ts) 推进教学阶段 |
 | 账号与学习历史 | [AccountPanel](src/features/account/AccountPanel.tsx) → [apiClient](src/services/apiClient.ts) | [鉴权](server/middleware/accounts.ts)、[学习历史](server/repositories/history.ts) |
 | 知识库检索与问答 | [KnowledgePage](src/features/knowledge/KnowledgePage.tsx) → [useKnowledge](src/features/knowledge/useKnowledge.ts) | [分段](server/knowledge/chunks.ts)、[排序](server/knowledge/rank.ts)、[向量编码](server/knowledge/embeddings.ts)、[引文校验](server/knowledge/answer.ts) |
 | 保存资料与笔记 | [useWorkspace](src/hooks/useWorkspace.ts) → [workspaceCommit](src/services/workspaceCommit.ts) | 浏览器使用 [pdfStorage](src/services/pdfStorage.ts) 和 [workspaceStorage](src/services/workspaceStorage.ts)，账号使用 [cloudWorkspace](src/services/cloudWorkspace.ts) 和 [后端事务](server/repositories/workspace.ts) |

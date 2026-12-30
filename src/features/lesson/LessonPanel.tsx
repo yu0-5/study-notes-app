@@ -7,6 +7,8 @@ import type { LessonCue } from '../../../shared/lesson';
 import { coverageWarning, agentScopeError, type ScopedDocument } from '../../utils/agentInput';
 import { LessonBoard } from './LessonBoard';
 import { useLesson } from './useLesson';
+import { boardAtSentence } from './lessonPlayback';
+import { lessonSentences } from '../../../shared/lessonAudio';
 import './lesson.css';
 
 function Sources({ cue, onCitation }: { cue: LessonCue; onCitation: (evidence: Evidence, quote?:string) => void }) {
@@ -69,7 +71,10 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, visi
     const first = displayed.citations.find(c => highlight && c.quote.includes(highlight.quote)) ?? displayed.citations[0];
     if (first?.evidence.page) onCitation(first.evidence, highlight?.quote ?? first.quote);
   },[displayed,onCitation,visible]);
-  const recentBoard = displayed?.board.length ? displayed.board : presented.findLast(item => item.cue.kind === 'main' && item.cue.board.length)?.cue.board;
+  const { sentenceIndex, connection } = controller;
+  const recentBoard = displayed?.board.length ? boardAtSentence(displayed, sentenceIndex)
+    : presented.findLast(item => item.cue.kind === 'main' && item.cue.board.length)?.cue.board;
+  const provisional = displayed && !presented.some(item => item.cue.id === displayed.id);
   const speechReady = Boolean(lesson?.cue && displayed?.id === lesson.cue.id && playback === 'idle' && !audioEnabled);
   const question = lesson?.question;
   const resumeAudio = controller.audioPaused && lesson?.cue && lesson.phase !== 'listening';
@@ -113,7 +118,7 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, visi
         : lesson.phase === 'stopped' ? '课堂已停止'
           : micState === 'listening' ? '正在听你说…'
           : micState === 'transcribing' ? '正在识别语音…'
-            : processing ? '正在根据原文处理…'
+            : processing ? provisional ? '正在答疑…' : '正在根据原文处理…'
               : lesson.phase === 'listening' ? '讲解已暂停'
                 : lesson.phase === 'checking' ? '轮到你回答'
                   : lesson.phase === 'explaining' ? '答疑与反馈' : '第 ' + (lesson.step + 1) + ' / ' + lesson.total + ' 段'}</p>
@@ -128,9 +133,13 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, visi
     {recentBoard && <LessonBoard items={recentBoard} />}
     {displayed && <article className="lesson-cue" aria-label="当前讲解">
       <h3><MarkdownPreview inline content={displayed.title} /></h3>
-      <p><MarkdownPreview inline content={displayed.narration} /></p>
+      <p>{sentenceIndex === null ? <MarkdownPreview inline content={displayed.narration} />
+        : lessonSentences(displayed).slice(0, sentenceIndex + 1).map((sentence, i) =>
+          <span key={i} className={i === sentenceIndex && playback === 'playing' ? 'lesson-reading' : undefined}>
+            <MarkdownPreview inline content={sentence} />
+          </span>)}</p>
       {lesson && displayed.kind !== 'question' && <button type="button" className="material-button"
-        disabled={saved.includes(lesson.lessonId+displayed.id)}
+        disabled={Boolean(provisional) || saved.includes(lesson.lessonId+displayed.id)}
         onClick={()=>{
           const ok = onNote(lessonNote(displayed));
           setNoteFailure(!ok);
@@ -148,6 +157,8 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, visi
       </article>)}
     </details>}
     {open && <div className="lesson-interaction">
+      {connection === 'reconnecting' && <p role="status" className="lesson-media-note">正在重新连接，核对课堂进度…</p>}
+      {connection === 'offline' && <p role="status" className="lesson-media-note">实时连接不可用，已切换到普通请求。</p>}
       {resumeAudio && <p role="status" className="lesson-media-note">声音已暂停。可以继续播放，或直接阅读讲稿。</p>}
       <div className="lesson-controls">
         {lesson.voice !== 'unavailable' && <>
@@ -158,7 +169,7 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, visi
             {micState === 'off' ? '开启麦克风' : micState === 'opening' ? '取消麦克风请求' : '关闭麦克风'}
           </button>
         </>}
-        {lesson.phase === 'listening' ? <button type="button" disabled={Boolean(busy) || micState === 'listening' || micState === 'transcribing'}
+        {lesson.phase === 'listening' && !processing ? <button type="button" disabled={Boolean(busy) || micState === 'listening' || micState === 'transcribing'}
           onClick={() => void controller.act({ type: 'resume' })}>继续讲解</button>
           : <button type="button" onClick={() => void controller.act({ type: 'interrupt' })}>打断讲解</button>}
         <button type="button" onClick={controller.stop}>停止课堂</button>
@@ -199,6 +210,7 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, visi
       </form>
     </div>}
     {lesson?.phase === 'completed' && startForm}
+    {controller.archiveWarning && <p role="alert" className="lesson-error">{controller.archiveWarning}</p>}
     {error && <p role="alert" className="lesson-error">{error}</p>}
   </section>;
 }

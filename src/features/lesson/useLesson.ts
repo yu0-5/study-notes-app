@@ -5,6 +5,9 @@ import type { LessonAction, LessonCue, LessonSnapshot } from '../../../shared/le
 import { createAgentInput, type ScopedDocument } from '../../utils/agentInput';
 import { lessonAction, lessonAudio, streamTranscript, startLesson, reopenLesson } from './lessonApi';
 import { createLessonPlayer, isPlaybackEcho, startLessonMic } from './lessonMedia';
+import { createLiveClass, type Connection, type LiveClass } from './liveClass';
+import { createReplyFeed } from './lessonPlayback';
+import { lessonSentences } from '../../../shared/lessonAudio';
 
 type Speech = {
   controller: AbortController;
@@ -16,10 +19,19 @@ type Speech = {
   stream?: ReturnType<typeof streamTranscript>;
 };
 type Shown = { cue: LessonCue; turn: number };
-type Pending = { controller: AbortController; type: 'start' | LessonAction['action']['type'] };
+type Pending = { controller: AbortController; type: 'start' | LessonAction['action']['type'];
+  preview?: { actionId: string; index: number } };
 const message = (error: unknown) => error instanceof Error ? error.message : '课堂暂时无法继续，请重试';
 const isOpen = (lesson: LessonSnapshot) => lesson.phase !== 'completed' && lesson.phase !== 'stopped';
-const audioKey = (lesson: LessonSnapshot) => JSON.stringify([lesson.lessonId, lesson.cue?.id, lesson.cue?.narration]);
+const audioKey = (lesson: LessonSnapshot) => JSON.stringify([lesson.lessonId, lesson.cue?.id,
+  lesson.cue?.speechParts?.[0] ?? lesson.cue?.narration]);
+
+function verifyCue(input: AgentRunRequest, cue: LessonCue | null) {
+  for (const c of cue?.citations ?? []) {
+    verifyEvidence(input, c.evidence);
+    if (c.evidenceId !== c.evidence.evidenceId || !c.evidence.text.includes(c.quote)) throw new Error('课堂引文与原文不一致');
+  }
+}
 
 // 只识别明确的求助。语音识别补出的问号和“我觉得是……吧？”不能单独决定意图。
 function asksForHelp(transcript: string) {
@@ -42,6 +54,10 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
   const [audioPaused, setAudioPaused] = useState(false);
   const [playback, setPlayback] = useState<'waiting' | 'playing' | 'idle'>('idle');
   const [resumeOffset, setResumeOffset] = useState(0);
+  const [sentenceIndex, setSentenceIndex] = useState<number | null>(null);
+  const [connection, setConnection] = useState<Connection | null>(null);
+  const [archiveWarning, setArchiveWarning] = useState('');
+  const live = useRef<LiveClass | null>(null);
   const [micState, setMicState] = useState<'off' | 'opening' | 'on' | 'listening' | 'transcribing'>('off');
   const playingText = useRef('');
   const playbackVersion = useRef(0);
@@ -61,12 +77,14 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
     speech.current?.controller.abort();
     microphone.current?.abort();
     player.current?.close();
+    live.current?.close();
     const current = latest.current;
     if (current && isOpen(current)) void lessonAction(current, { type: 'stop' }).catch(() => {});
     latest.current = null;
   }, []);
 
-  function show(cue: LessonCue, turn: number) {
+  function show(cue: LessonCue, turn: number, index: number | null = null) {
+    setSentenceIndex(index);
     setDisplayed(cue);
     setPresented(items => items.some(item => item.cue.id === cue.id) ? items : [...items, { cue, turn }]);
   }
@@ -124,9 +142,12 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
     return () => document.removeEventListener('visibilitychange', sync);
   }, [visible]);
 
-  async function present(current: LessonSnapshot) {
+  async function present(current: LessonSnapshot, feed?: ReturnType<typeof createReplyFeed>) {
     if (!isOpen(current)) {
       silence();
+      live.current?.close();
+      live.current = null;
+      setConnection(null);
       releaseMic();
       player.current?.close();
       player.current = null;
@@ -143,40 +164,94 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
       return;
     }
     const version = ++playbackVersion.current;
-    const stillPlaying = () => latest.current === current && playbackVersion.current === version && wantAudio.current;
+    const stillPlaying = () => latest.current?.lessonId === current.lessonId &&
+      playbackVersion.current === version && wantAudio.current && foreground.current;
     setPlayback('waiting');
     try {
-      await player.current.play(signal => lessonAudio(current, signal), (offset = 0) => {
-        if (!stillPlaying()) return;
-        setResumeOffset(offset);
-        show(cue, current.turn);
-        playingText.current = cue.narration;
-        setPlayback('playing');
-      }, () => {
-        if (!stillPlaying()) return;
+      const ended = () => {
+        if (!stillPlaying() || latest.current?.turn !== current.turn || latest.current.cue?.id !== cue.id) return;
         playbackVersion.current++;
         setPlayback('idle');
         playingText.current = '';
         void act({ type: 'played' });
-      }, audioKey(current));
+      };
+      const channel = live.current;
+      if (channel?.ready() && player.current.playStream) {
+        let started = false;
+        await player.current.playStream(
+          (index, signal, receive) => channel.audio(current.turn, cue.id, index, signal, receive),
+          feed?.available ?? lessonSentences(cue).length,
+          (index, offset) => {
+            if (!stillPlaying()) return;
+            if (!started) setResumeOffset(offset);
+            started = true;
+            const committed = latest.current?.turn === current.turn ? latest.current.cue : null;
+            if (committed) show(committed, current.turn, index);
+            else if (feed) {
+              if (request.current?.type === 'ask') request.current.preview = { actionId: feed.actionId, index };
+              setDisplayed(feed.preview(index));
+              setSentenceIndex(index);
+            }
+            playingText.current = feed?.text(index) ?? lessonSentences(cue)[index];
+            setPlayback('playing');
+          }, ended, audioKey(current));
+      } else {
+        await player.current.play(signal => lessonAudio(current, signal), (offset = 0) => {
+          if (!stillPlaying()) return;
+          setResumeOffset(offset);
+          show(cue, current.turn);
+          playingText.current = cue.narration;
+          setPlayback('playing');
+        }, ended, audioKey(current));
+      }
     } catch (reason) {
       if (!stillPlaying()) return;
-      continueInText(current, reason);
+      continueInText(latest.current ?? current, reason);
     }
   }
 
-  function apply(next: LessonSnapshot, input = snapshot.current) {
+  function apply(next: LessonSnapshot, input = snapshot.current, preplaying = false) {
     const previous = latest.current;
     if (previous && previous.lessonId === next.lessonId && previous.revision >= next.revision) return;
     if (!input || (input === snapshot.current && previous && previous.lessonId !== next.lessonId)) throw new Error('课堂归属异常');
-    for (const c of next.cue?.citations ?? []) {
-      verifyEvidence(input, c.evidence);
-      if (c.evidenceId !== c.evidence.evidenceId || !c.evidence.text.includes(c.quote)) throw new Error('课堂引文与原文不一致');
-    }
+    verifyCue(input, next.cue);
     snapshot.current = input;
     latest.current = next;
     setLesson(next);
-    void present(next);
+    if (preplaying && next.cue) {
+      const cue = next.cue;
+      setDisplayed(shown => shown?.id === cue.id ? cue : shown);
+      setPresented(items => [...items, { cue, turn: next.turn }]);
+    } else void present(next);
+  }
+
+  function connect(current: LessonSnapshot) {
+    live.current?.close();
+    live.current = null;
+    setConnection(null);
+    if (!current.realtime || !isOpen(current)) return;
+    const active = () => latest.current?.lessonId === current.lessonId;
+    live.current = createLiveClass(current.lessonId, next => {
+      if (!active() || !latest.current || next.revision <= latest.current.revision) return;
+      silence();
+      apply(next);
+    }, status => {
+      if (!active()) return;
+      setConnection(status);
+      if (status !== 'reconnecting') return;
+      if (wantAudio.current) {
+        wantAudio.current = false;
+        setAudioEnabled(false);
+        setAudioPaused(true);
+        silence();
+        const last = latest.current;
+        if (last?.cue && last.phase !== 'listening') show(last.cue, last.turn);
+      }
+      if (microphone.current) {
+        releaseMic();
+        setError('连接中断，麦克风已关闭。请确认课堂进度后再发言。');
+      }
+    }, setArchiveWarning);
   }
 
   async function act(action: LessonAction['action']): Promise<LessonSnapshot | undefined> {
@@ -184,29 +259,67 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
     if (!current || !isOpen(current)) return;
     const interrupting = action.type === 'interrupt' || action.type === 'stop';
     if (request.current && !interrupting) return;
-    const task = { controller: new AbortController(), type: action.type };
+    if (action.type === 'interrupt' && request.current?.preview) {
+      action = { type: 'interrupt', preview: request.current.preview };
+    }
+    const task: Pending = { controller: new AbortController(), type: action.type };
     request.current?.controller.abort();
     request.current = task;
     setBusy(task.type);
     setError('');
     setAudioPaused(false);
     if (interrupting || action.type === 'answer' || action.type === 'skip') silence();
+    const channel = live.current;
+    let feed: ReturnType<typeof createReplyFeed> | undefined;
+    let previewVersion: number | undefined;
+    let previewKey: string | undefined;
+    const preplaying = () => previewVersion === playbackVersion.current && wantAudio.current;
+    const send = (state: LessonSnapshot) => channel?.ready()
+      ? channel.command(state, action, task.controller.signal, (cue, turn, index, actionId) => {
+        if (request.current !== task || latest.current !== state) return;
+        if (!snapshot.current || action.type !== 'ask' || turn !== state.turn + 1) throw new Error('答疑回合不匹配');
+        verifyCue(snapshot.current, cue);
+        feed ??= createReplyFeed(actionId);
+        const preview = feed.push(cue, index);
+        if (!foreground.current) return;
+        if (!index && wantAudio.current && player.current?.playStream) {
+          const pending: LessonSnapshot = { ...state, cue: preview, turn, phase: 'explaining' };
+          previewKey = audioKey(pending);
+          void present(pending, feed);
+          previewVersion = playbackVersion.current;
+        }
+        if (!preplaying()) {
+          task.preview = { actionId, index };
+          setSentenceIndex(null);
+          setDisplayed(preview);
+        }
+      })
+      : lessonAction(state, action, task.controller.signal);
     try {
-      let next = await lessonAction(current, action, task.controller.signal);
+      let next = await send(current);
       // The server may have confirmed the last samples just before this stop reached it.
       if (action.type === 'interrupt' && next.phase !== 'listening' && isOpen(next) && next.revision > current.revision) {
-        next = await lessonAction(next, action, task.controller.signal);
+        next = await send(next);
       }
       if (request.current !== task || task.controller.signal.aborted) return;
-      apply(next);
+      if (feed && (next.turn !== current.turn + 1 || !feed.matches(next.cue))) throw new Error('答疑分句与完整讲稿不匹配');
+      apply(next, snapshot.current, preplaying());
+      feed?.finish();
+      previewKey = undefined;
       if (action.type === 'played' && next.revision > current.revision) player.current?.clearProgress?.(audioKey(current));
       return next;
     } catch (reason) {
       if (request.current !== task || task.controller.signal.aborted) return;
+      if (feed) {
+        silence();
+        setDisplayed(current.cue);
+        setSentenceIndex(null);
+      }
       if (wantAudio.current && current.cue && ['interrupt', 'played', 'answer', 'skip'].includes(action.type)) {
         continueInText(current, reason);
       } else setError(message(reason));
     } finally {
+      if (previewKey) player.current?.discard?.(previewKey);
       if (request.current === task) { request.current = null; setBusy(null); }
     }
   }
@@ -226,8 +339,11 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
       const next = saved?.lesson ?? await startLesson(input, task.controller.signal);
       if (request.current !== task || task.controller.signal.aborted) return false;
       setPresented([]);
+      setArchiveWarning('');
       setDisplayed(null);
+      setSentenceIndex(null);
       apply(next, input);
+      connect(next);
       setTopic(input.goal);
       return true;
     } catch (reason) {
@@ -272,7 +388,8 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
     try {
       const current = await act({ type: 'interrupt' });
       if (!current || current.phase !== 'listening' || active.controller.signal.aborted || latest.current !== current) return;
-      const stream = streamTranscript(current, active.controller.signal, text => {
+      const transcribe = live.current?.ready() ? live.current.transcript : streamTranscript;
+      const stream = transcribe(current, active.controller.signal, text => {
         if (speech.current === active && latest.current === current) setPartial(text);
       });
       active.stream = stream;
@@ -382,6 +499,6 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
     void act({ type: 'stop' });
   }
 
-  return { lesson, topic, presented, displayed, error, utterance, partial, busy, audioEnabled, audioPaused, playback, resumeOffset, micState, begin, toggleAudio,
-    toggleMic, sendText, stop, act };
+  return { lesson, topic, presented, displayed, error, utterance, partial, busy, audioEnabled, audioPaused, playback, resumeOffset, micState, begin, toggleAudio, connection, sentenceIndex,
+    archiveWarning, toggleMic, sendText, stop, act };
 }

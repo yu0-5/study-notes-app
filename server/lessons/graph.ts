@@ -1,4 +1,5 @@
 import { Annotation, END, START, StateGraph } from '@langchain/langgraph';
+import { isDeepStrictEqual } from 'node:util';
 import { ToolError } from '../agent/corpus.js';
 import { planSchema, replySchema, gradeSchema, type LessonAction, type LessonCue, type LessonReply,
   type LessonSnapshot, type Plan } from '../../shared/lesson.js';
@@ -152,16 +153,19 @@ export function initialLesson(goal: string, primaryDocumentId: string): LessonSt
     limitations: [], outcome: null, latestAnswer: null, history: [] };
 }
 
+export type InterruptedReply = { question: string; answer: string; board: LessonCue['board'] };
+
 export function createLessonGraph(corpus: Corpus, model: LessonModel, signal: AbortSignal,
-  withModel: <T>(run: () => Promise<T>) => Promise<T>) {
-  const verify = async <T>(operation: (correction?: string) => Promise<T>) => withModel(async () => {
+  withModel: <T>(run: () => Promise<T>) => Promise<T>, onSentence?: (cue: LessonCue) => void,
+  interrupted?: InterruptedReply) {
+  const verify = async <T>(operation: (correction?: string) => Promise<T>, canRetry = () => true) => withModel(async () => {
     let correction: string | undefined;
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
       try { return await operation(correction); }
       catch (error) {
         signal.throwIfAborted();
-        if (attempt > 0 || !(error instanceof Error) || !['ToolError', 'ZodError', 'SyntaxError'].includes(error.constructor.name)) throw error;
+        if (attempt > 0 || !canRetry() || !(error instanceof Error) || !['ToolError', 'ZodError', 'SyntaxError'].includes(error.constructor.name)) throw error;
         correction = error.message.slice(0, 700);
       }
     }
@@ -211,8 +215,36 @@ export function createLessonGraph(corpus: Corpus, model: LessonModel, signal: Ab
       if (action.type !== 'ask') throw new LessonConflict('缺少提问');
       const turn = lesson.turn + 1;
       const input = discussion(lesson, action.text);
-      const cue = await verify(async correction => makeCue(corpus, 'reply-' + turn, 'reply',
-        replySchema.parse(await abortable(model.reply({ ...input, correction }, signal), signal))));
+      if (interrupted) {
+        input.current = interrupted.answer;
+        input.currentBoard = boardContext(interrupted.board);
+        input.history = [...input.history, { question: interrupted.question, answer: interrupted.answer }].slice(-4);
+      }
+      const id = 'reply-' + turn;
+      const published: LessonCue[] = [];
+      // 已经播出的句子无法撤回。仅在本次尝试尚未发出任何内容时允许修正重试。
+      const cue = await verify(async correction => {
+        let closed = false;
+        const publish = onSentence && ((sentence: LessonReply) => {
+          if (closed || signal.aborted) return;
+          if (published.length >= 3) throw new Error('流式答疑超过三句');
+          const part = makeCue(corpus, id, 'reply', replySchema.parse(sentence));
+          published.push(part);
+          onSentence(part);
+        });
+        try {
+          const result = await abortable(model.reply({ ...input, correction }, signal, publish), signal);
+          const final = makeCue(corpus, id, 'reply', replySchema.parse(result));
+          if (published.length) {
+            const parts = published.map(p => p.narration);
+            if (parts.join('') !== final.narration || !isDeepStrictEqual(published.flatMap(p => p.board), final.board)) {
+              throw new Error('已播放的答疑内容与终稿不一致');
+            }
+            final.speechParts = parts;
+          }
+          return final;
+        } finally { closed = true; }
+      }, () => !published.length);
       return { lesson: { ...lesson, phase: 'explaining' as const, current: cue, turn,
         returnTo: discussionTarget(lesson),
         history: [...lesson.history, { question: action.text, answer: cue.narration }].slice(-4) } };

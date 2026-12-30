@@ -1,4 +1,5 @@
 import { maxRecordingSeconds, microphoneRate, spokenNarration } from '../../../shared/lessonAudio';
+import { playPcm, type PlayStream, type SentenceCache } from './pcmPlayer';
 
 export function isPlaybackEcho(transcript: string, narration: string) {
   const normalize = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
@@ -11,10 +12,12 @@ type LessonPlayer = {
   stop(): void;
   close(): void;
   clearProgress?(key: string): void;
+  discard?(key: string): void;
+  playStream?: PlayStream;
   play(load: (signal: AbortSignal) => Promise<ArrayBuffer>, started: (offset?: number) => void,
     ended: () => void, key?: string): Promise<void>;
 };
-type CachedCue = { buffer?: AudioBuffer; heard: number };
+type CachedCue = { buffer?: AudioBuffer; heard: number; cache?: SentenceCache };
 
 export function createLessonPlayer(): LessonPlayer {
   const context = new AudioContext();
@@ -30,6 +33,27 @@ export function createLessonPlayer(): LessonPlayer {
     const cue = recent.get(key);
     if (cue) cue.heard = 0;
     if (pinned === key) pinned = undefined;
+  };
+  const remember = (key: string, cue: CachedCue) => {
+    recent.delete(key);
+    if (recent.size >= 2) recent.delete([...recent.keys()].find(id => id !== pinned)!);
+    recent.set(key, cue);
+  };
+  const save = (key: string, cue: CachedCue, heard: number) => {
+    if (heard > cue.heard) {
+      cue.heard = heard;
+      pinned ??= key;
+    }
+  };
+  const confirm = (signal: AbortSignal, key: string | undefined, ended: () => void) => {
+    // Give the mic's onset detector time to report speech in the last audio frame.
+    confirmation = window.setTimeout(() => {
+      if (signal.aborted) return;
+      pending = undefined;
+      saveProgress = undefined;
+      if (key) clearProgress(key);
+      ended();
+    }, 140);
   };
   const stop = () => {
     window.clearTimeout(confirmation);
@@ -47,7 +71,26 @@ export function createLessonPlayer(): LessonPlayer {
     context,
     stop,
     clearProgress,
+    discard(key) { clearProgress(key); recent.delete(key); },
     close: () => { stop(); recent.clear(); void context.close().catch(() => {}); },
+    async playStream(load, count, started, ended, key) {
+      stop();
+      if (context.state !== 'running') throw new Error('声音播放受浏览器限制，请重新开启声音或使用文字');
+      const controller = new AbortController();
+      pending = controller;
+      const cue: CachedCue = recent.get(key) ?? { heard: 0 };
+      cue.cache ??= { sentences: [], bytes: 0 };
+      delete cue.buffer;
+      remember(key, cue);
+      try {
+        await playPcm(context, controller.signal, cue.cache, Math.max(0, cue.heard - 0.6),
+          heard => save(key, cue, heard), load, count, started, () => confirm(controller.signal, key, ended));
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        stop();
+        throw error;
+      }
+    },
     async play(load, started, ended, key) {
       stop();
       const controller = new AbortController();
@@ -70,14 +113,7 @@ export function createLessonPlayer(): LessonPlayer {
           if (output !== source || controller.signal.aborted) return;
           source.disconnect();
           output = undefined;
-          // Give the mic's onset detector time to report speech in the last audio frame.
-          confirmation = window.setTimeout(() => {
-            if (controller.signal.aborted) return;
-            pending = undefined;
-            saveProgress = undefined;
-            if (key) clearProgress(key);
-            ended();
-          }, 140);
+          confirm(controller.signal, key, ended);
         };
         const duration = buffer.duration;
         const offset = cue.heard > 0 ? Math.max(0, Math.min(cue.heard, duration) - 0.6) : 0;
@@ -87,16 +123,12 @@ export function createLessonPlayer(): LessonPlayer {
           if (buffer.length * buffer.numberOfChannels * Float32Array.BYTES_PER_ELEMENT <= maxBufferBytes) {
             cue.buffer = buffer;
           }
-          recent.delete(key);
-          if (recent.size >= 2) recent.delete([...recent.keys()].find(id => id !== pinned)!);
-          recent.set(key, cue);
+          delete cue.cache;
+          remember(key, cue);
           saveProgress = () => {
             // During the end-confirmation delay the last sample has already played.
             const heard = output === source ? Math.min(duration, offset + context.currentTime - startedAt) : duration;
-            if (heard > cue.heard) {
-              cue.heard = heard;
-              pinned ??= key;
-            }
+            save(key, cue, heard);
           };
         }
         started(offset);

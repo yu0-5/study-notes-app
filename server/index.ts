@@ -31,7 +31,8 @@ const account = db && accounts(db);
 const history = db && createHistory(db);
 
 app.get('/api/health', (_request, response) => {
-  response.json({ status: 'ok', service: 'study-notes-api', demo: demoMode, vision: Boolean(vision), voice: voice.mode, streamingAsr: Boolean(voice.stream) });
+  response.json({ status: 'ok', service: 'study-notes-api', demo: demoMode, vision: Boolean(vision),
+    voice: voice.mode, realtimeLesson: true, streamingAsr: Boolean(voice.stream), streamingTts: Boolean(voice.synthesizeStream) });
 });
 
 if (account && db && history) {
@@ -59,7 +60,7 @@ const lessons = createLessonRouter({
   history,
   authorize: account && history ? async (req, id) => {
     const user = await account.identify(req);
-    return !!user && history.ownsLesson(user.id, id);
+    return user && await history.ownsLesson(user.id, id) ? user.id : false;
   } : undefined,
   voice,
 });
