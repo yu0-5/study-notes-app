@@ -3,7 +3,7 @@ import express, { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { agentRequestSchema } from '../../shared/agent.js';
 import { lessonActionSchema } from '../../shared/lesson.js';
-import { maxRecordingSeconds, microphoneRate } from '../../shared/lessonAudio.js';
+import { maxRecordingSeconds, microphoneRate, spokenNarration } from '../../shared/lessonAudio.js';
 import { createLessonService, LessonHttpError } from '../lessons/service.js';
 import type { LessonModel } from '../lessons/model.js';
 import type { LessonVoice } from '../voice/lessonVoice.js';
@@ -34,7 +34,8 @@ function endpoint(handle: (req: Request, res: Response, signal: AbortSignal) => 
     catch (error) {
       if (res.destroyed) return;
       const status = error instanceof LessonHttpError ? error.status : clock.aborted ? 504 : 502;
-      const message = clock.aborted ? '课堂请求超时，请重试' : error instanceof z.ZodError
+      const message = clock.aborted ? '课堂请求超时，请重试' : error instanceof SyntaxError
+        ? '导师未能生成完整内容，进度没有改变，请重试。' : error instanceof z.ZodError
         ? '课堂内容校验失败，请重试或缩小学习范围' : error instanceof Error ? error.message : '课堂请求失败';
       res.status(status).json({ message: message.slice(0, 260) });
     } finally { res.off('close', disconnected); }
@@ -88,7 +89,7 @@ export function createLessonRouter({ model, voice, acquire, history, authorize }
     if (!query.success) throw new LessonHttpError(400, '缺少有效的语音回合');
     const { turn, cue } = query.data;
     const wav = await service.media(guardId(req), 'tts', turn, cue || null, signal,
-      (current, inner) => voice.synthesize(current!.narration, inner));
+      (current, inner) => voice.synthesize(spokenNarration(current!.narration), inner));
     res.type('audio/wav').send(wav);
   }, 30000));
   router.post('/api/lessons/:id/transcript', wavBody, endpoint(async (req, res, signal) => {

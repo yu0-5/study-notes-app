@@ -3,6 +3,22 @@ export const maxRecordingSeconds = 12;
 export const frameBytes = microphoneRate * 2 / 5; // 200 ms, mono 16-bit PCM
 export const maxPcmBytes = microphoneRate * 2 * maxRecordingSeconds;
 
+// 只转换读法明确的常见记号，保留屏幕讲稿和引用的原始字符。
+const readings: Record<string, string> = {
+  'α': '阿尔法', 'β': '贝塔', 'σ': '西格玛', 'θ': '西塔', 'μ': '缪',
+  '≥': '大于等于', '≤': '小于等于', '≠': '不等于', '≈': '约等于', '−': '减去', '×': '乘以',
+};
+export function spokenNarration(text: string) {
+  return text
+    .replace(/\(([A-Za-z])ᵀ\s*([A-Za-z])\)⁻¹/gu, '$1的转置与$2乘积的逆矩阵')
+    .replace(/([A-Za-z])ᵀ\s*([A-Za-z])/gu, '$1的转置乘以$2')
+    .replace(/([A-Za-z])ᵀ/gu, '$1的转置')
+    .replace(/([A-Za-z])([αβσθμ])/gu, '$1乘以$2')
+    .replace(/([αβσθμ])\u0302/gu, '$1估计值')
+    .replace(/([A-Za-zαβσθμ])²(?![⁰¹²³⁴⁵⁶⁷⁸⁹])/gu, '$1的平方')
+    .replace(/[αβσθμ≥≤≠≈−×]/gu, symbol => readings[symbol]);
+}
+
 export function wavFromPcm(pcm: Uint8Array, rate: number): ArrayBuffer {
   const buffer = new ArrayBuffer(pcm.length + 44);
   const bytes = new Uint8Array(buffer);

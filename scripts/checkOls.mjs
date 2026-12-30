@@ -23,13 +23,16 @@ if (live) {
       : url === 'https://ark.cn-beijing.volces.com/api/v3/chat/completions' ? 'vision' : null;
     assert(kind && calls[kind] < (kind === 'vision' ? Number(liveVision) : 6), '未授权的服务或超出本次限额');
     calls[kind]++;
-    console.log(kind, calls[kind], JSON.parse(init.body).model);
+    const callNumber = calls[kind];
+    const payload = JSON.parse(init.body);
+    const start = Date.now();
+    console.log(kind, callNumber, payload.model, payload.tool_choice?.function.name);
     const response = await request(url, { ...init, redirect:'error' });
     if (response.ok) {
       void response.clone().text().then(text => {
         const usage = text.match(/"usage"\s*:\s*\{[^}]*?"prompt_tokens"\s*:\s*(\d+)/);
         const total = text.match(/"total_tokens"\s*:\s*(\d+)/);
-        console.log(kind, 'input', usage?.[1] ?? '?', 'total', total?.[1] ?? '?');
+        console.log(kind, callNumber, 'ms', Date.now()-start, 'input', usage?.[1] ?? '?', 'total', total?.[1] ?? '?');
       }).catch(() => {});
     }
     return response;
@@ -64,6 +67,15 @@ async function click(name) {
     button(name).click(),
   ]);
   if (!response.ok()) throw new Error(name + ' HTTP ' + response.status() + ' ' + (await response.json()).message);
+  return response.json();
+}
+// Only the synthetic classroom's student-facing text is used for manual review.
+function review(lesson) {
+  if (live) console.log(lesson.cue.id, lesson.cue.narration);
+  for (const { evidence, quote } of lesson.cue.citations) {
+    assert.equal(evidence.page, 2);
+    assert(evidence.text.includes(quote));
+  }
 }
 const visible = selector => page.locator(selector).first().waitFor();
 const board = '.lesson-panel > .lesson-board';
@@ -143,7 +155,11 @@ try {
   await visible('.pdf-text .katex');
   await visible('.pdf-text table');
   await page.locator('.pdf-text .material-block:has(.material-actions) .katex-html').first().click();
-  await click('开始讲解');
+  const initial = await click('开始讲解');
+  assert.equal(initial.total, 3);
+  const formulaBody = text => text.trim().replace(/^\$+|\$+$/g, '').trim();
+  assert.equal(formulaBody(initial.cue.citations[0].quote), formulaBody(recognized));
+  review(initial);
   await button(main).waitFor();
   await visible(board + ' .katex');
   await click(main);
@@ -156,8 +172,9 @@ try {
     await button(main).waitFor();
     assert.equal(await page.locator(board).innerText(), derivation);
   }
-  console.log('derivation steps', await page.locator(board + ' ol li').count(),
-    'normal equation or derivative', /正规方程|一阶|求导|梯度|正交|法方程|偏导/.test(derivation));
+  assert(await page.locator(board + ' ol li').count() >= 2);
+  assert.match(derivation, /正规方程|一阶|求导|梯度|正交|法方程|偏导|求偏导/);
+  if (live) console.log('derivation', derivation.slice(0, 800));
   assert.equal(await page.locator(board + ' .katex-error').count(), 0);
   await click('原版');
   await visible('.source-box');
@@ -170,10 +187,12 @@ try {
   await click('打断讲解');
   await button('继续讲解').waitFor();
   assert.equal(await page.locator(board).innerText(), derivation);
-  await page.locator('#lesson-input').fill('为什么这一步需要列满秩？');
-  await click('发送提问');
+  await page.locator('#lesson-input').fill('板书最后一步为什么需要列满秩？如果不满足会怎样？');
+  const reply = await click('发送提问');
+  review(reply);
   await button(feedback).waitFor();
-  console.log('reply mentions rank or invertibility', /秩|可逆|逆矩阵|线性无关/.test(await page.locator('.lesson-cue').innerText()));
+  assert.match(reply.cue.narration, /秩|可逆|求逆|逆矩阵|线性无关/);
+  assert.match(reply.cue.narration, /唯一|不可逆|没有逆|奇异|无法求逆|不能求逆|不一定.*逆|无穷多|多个解/);
   assert.notEqual(await page.locator(board).innerText(), derivation);
   await click(feedback);
   await button(main).waitFor();
@@ -183,12 +202,20 @@ try {
   await page.getByText(/^第 3 \/ /).first().waitFor();
   await click(main);
   await button('提交答案').waitFor();
+  const question = await page.locator('.lesson-cue').innerText();
+  if (live) console.log('check', question);
   await page.locator('#lesson-input').fill('样本量大就一定可逆，两列完全相同也可以。');
-  await click('提交答案');
+  const graded = await click('提交答案');
+  review(graded);
+  assert.equal(graded.latestAnswer.verdict, 'needs_practice');
+  assert.equal(graded.question, null);
   await button(feedback).waitFor();
-  console.log('feedback addresses collinearity', /共线|相关|相同|重复|秩|可逆/.test(await page.locator('.lesson-cue').innerText()));
+  assert.match(graded.cue.narration, /共线|相关|相同|重复|秩|可逆/);
   await click(feedback);
   await button('提交答案').waitFor();
+  const followUp = await page.locator('.lesson-cue').innerText();
+  assert.notEqual(followUp, question);
+  if (live) console.log('follow-up', followUp);
   console.log('interruption, reply, resume, remediation and second question passed');
   if (!live) {
     await click('跳过检查');

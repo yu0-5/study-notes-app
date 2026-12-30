@@ -79,7 +79,7 @@ export const fixture = {
       ], check:{ prompt:'为什么需要列满秩？', criterion:'可逆' } };
   },
   async reply() {
-    return { title:'列满秩的意义', narration:'列线性无关保证系数唯一。', board:[{ kind:'note', id:'reply', label:'没有冗余列' }], citations:[] };
+    return { title:'列满秩的意义', narration:'列线性无关保证系数唯一。如果两列相同，增加一个系数并等量减小另一个，预测值不变，系数就不唯一。', board:[{ kind:'note', id:'reply', label:'没有冗余列' }], citations:[] };
   },
   async grade() {
     return { verdict:'needs_practice', feedback:{ title:'再看可逆性', narration:'样本量大不能排除完全共线。',

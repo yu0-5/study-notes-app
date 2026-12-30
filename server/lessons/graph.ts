@@ -10,7 +10,7 @@ import type { LessonModel } from './model.js';
 
 type Phase = LessonSnapshot['phase'];
 type Check = Plan['check'];
-type ReturnTo = 'main' | 'question' | 'finish';
+type ReturnTo = 'main' | 'question' | 'nextQuestion' | 'finish';
 
 export type LessonState = {
   goal: string;
@@ -30,6 +30,7 @@ export type LessonState = {
   limitations: string[];
   outcome: LessonSnapshot['outcome'];
   latestAnswer: LessonSnapshot['latestAnswer'];
+  lastReview?: { question: string; feedback: string };
   history: { question: string; answer: string }[];
 };
 
@@ -45,13 +46,33 @@ export function collectEvidence(corpus: Corpus, goal: string, primaryDocumentId:
   const doc = corpus.documents.find(d => d.id === primaryDocumentId);
   const focus = doc?.focusBlock;
   const pinned = focus ? corpus.readBlocks(primaryDocumentId, { blockId: focus }).entries.map(e => e.evidence) : [];
-  const linked = focus ? corpus.blocks.filter(b => b.documentId === primaryDocumentId && b.type === 'annotation' &&
-    b.target !== undefined && 'p' + b.page + '-' + b.target === focus).slice(0,2)
-      .flatMap(b => corpus.readBlocks(primaryDocumentId, { page: b.page, blockId: b.id }).entries.map(e => e.evidence)) : [];
-  const chunks = matches.length ? matches.map(match => match.chunkId)
+  const local: Evidence[] = [];
+  if (focus && pinned.length < 4) {
+    const selected = corpus.blocks.find(b => b.documentId === primaryDocumentId && b.id === focus)!;
+    const page = corpus.blocks.filter(b => b.documentId === primaryDocumentId && b.page === selected.page);
+    const linked = page.filter(b => b.type === 'annotation' && b.target === selected.start).slice(0, 2);
+    // 默认开课目标没有学科关键词。只向两侧读到相邻标题，避免把下一节的定义配给本式。
+    const index = page.indexOf(selected);
+    const nearby: typeof page = [];
+    for (const direction of [-1, 1]) {
+      for (let i = index + direction; page[i] && page[i].type !== 'heading'; i += direction) {
+        if (page[i].type === 'text' || page[i].type === 'table') {
+          nearby.push(page[i]);
+          break;
+        }
+      }
+    }
+    for (const block of [...linked, ...nearby]) {
+      if (pinned.length + local.length >= 4) break;
+      const parts = corpus.readBlocks(primaryDocumentId, { page: block.page, blockId: block.id }).entries;
+      local.push(parts[block.end <= selected.start ? parts.length - 1 : 0].evidence);
+    }
+  }
+  const chunks = matches.length || focus ? matches.map(match => match.chunkId)
     : corpus.outline(primaryDocumentId).items.filter(item => item.chunkCount > 0).slice(0, 3)
       .flatMap(item => corpus.section(item.sectionId, 0).passages.slice(0, 1).map(passage => passage.chunkId));
-  const evidence = Array.from(new Map(pinned.concat(linked, chunks.flatMap(id => corpus.passage(id, 0)))
+  const remaining = Math.max(0, 4 - pinned.length - local.length);
+  const evidence = Array.from(new Map(pinned.concat(local, chunks.slice(0, remaining).flatMap(id => corpus.passage(id, 0)))
     .map(passage => [passage.evidenceId, passage])).values()).slice(0, 4);
   if (!evidence.length) throw new Error('所选范围没有可用于课堂的原文，请调整资料或页码');
   return { evidence, weakMatch: matches.length === 0 && !pinned.length };
@@ -78,10 +99,48 @@ function makeCue(corpus: Corpus, id: string, kind: LessonCue['kind'], input: Les
   return { ...input, id, kind, citations };
 }
 
+// 保留板书的次序和连线，省去布局坐标。长表格或推导只保留完整的行。
+function boardLines(item: LessonCue['board'][number]) {
+  switch (item.kind) {
+    case 'note': return [];
+    case 'formula': return [item.latex];
+    case 'highlight': return [item.quote];
+    case 'derivation': return item.steps.map((step, i) => `${i + 1}. ${step.latex}（${step.reason}）`);
+    case 'table': return [item.headers, ...item.rows].map(row => row.join(' | '));
+    case 'relations': {
+      const labels = new Map(item.nodes.map(node => [node.id, node.label]));
+      return item.edges.map(edge => labels.get(edge.from) + ' → ' + labels.get(edge.to));
+    }
+  }
+}
+
+function boardContext(board: LessonCue['board']) {
+  const omitted = '\n[省略]';
+  let available = 1800;
+  return board.map((item, index) => {
+    const limit = Math.floor(available / (board.length - index));
+    let text = item.label;
+    for (const line of boardLines(item)) {
+      if (text.length + line.length + 1 > limit - omitted.length) {
+        text += omitted;
+        break;
+      }
+      text += '\n' + line;
+    }
+    available -= text.length;
+    return text;
+  });
+}
+
+// 旧存档在补讲期间已经把下一题写入 check，但学生尚未看到它。
+function discussionTarget(lesson: LessonState): ReturnTo {
+  return lesson.returnTo === 'question' && lesson.current?.kind === 'feedback' ? 'nextQuestion' : lesson.returnTo;
+}
+
 function returnToLesson(lesson: LessonState): LessonState {
   if (lesson.returnTo === 'finish') return { ...lesson, phase: 'completed', current: null };
-  if (lesson.returnTo === 'question' && lesson.check) {
-    return { ...lesson, phase: 'checking', current: { id: 'check-' + lesson.checkNumber, kind: 'question',
+  if ((lesson.returnTo === 'question' || lesson.returnTo === 'nextQuestion') && lesson.check) {
+    return { ...lesson, phase: 'checking', returnTo: 'question', current: { id: 'check-' + lesson.checkNumber, kind: 'question',
       title: '理解检查', narration: lesson.check.prompt, board: [], citations: [] } };
   }
   return { ...lesson, phase: 'presenting', current: lesson.segments[lesson.step] };
@@ -108,12 +167,21 @@ export function createLessonGraph(corpus: Corpus, model: LessonModel, signal: Ab
     }
   });
 
-  const discussion = (lesson: LessonState, question: string) => ({
-    goal: lesson.goal, weakMatch: lesson.weakMatch, question, history: lesson.history,
-    current: lesson.current?.narration ?? lesson.check?.prompt ?? lesson.segments[lesson.step]?.narration ?? '',
-    evidence: [...new Map(lesson.evidence.concat(corpus.search(question, undefined, 2)
-      .flatMap(match => corpus.passage(match.chunkId, 0))).map(item => [item.evidenceId, item])).values()].slice(0, 6),
-  });
+  const discussion = (lesson: LessonState, question: string) => {
+    const main = lesson.segments[lesson.step];
+    const activeCheck = discussionTarget(lesson) === 'question' ? lesson.check?.prompt : undefined;
+    return {
+      goal: lesson.goal, weakMatch: lesson.weakMatch, question, history: lesson.history,
+      current: lesson.current?.narration ?? activeCheck ?? main.narration,
+      mainStep: { number: lesson.step + 1, title: main.title, narration: main.narration, board: boardContext(main.board) },
+      currentBoard: lesson.current && lesson.current.kind !== 'main' ? boardContext(lesson.current.board) : [],
+      activeCheck,
+      lastReview: lesson.lastReview && lesson.latestAnswer
+        ? { ...lesson.lastReview, answer: lesson.latestAnswer.text } : undefined,
+      evidence: [...new Map(lesson.evidence.concat(corpus.search(question, undefined, 2)
+        .flatMap(match => corpus.passage(match.chunkId, 0))).map(item => [item.evidenceId, item])).values()].slice(0, 6),
+    };
+  };
 
   return new StateGraph(state)
     .addNode('retrieve', ({ lesson }) => ({ lesson: { ...lesson, ...collectEvidence(corpus, lesson.goal, lesson.primaryDocumentId) } }))
@@ -146,6 +214,7 @@ export function createLessonGraph(corpus: Corpus, model: LessonModel, signal: Ab
       const cue = await verify(async correction => makeCue(corpus, 'reply-' + turn, 'reply',
         replySchema.parse(await abortable(model.reply({ ...input, correction }, signal), signal))));
       return { lesson: { ...lesson, phase: 'explaining' as const, current: cue, turn,
+        returnTo: discussionTarget(lesson),
         history: [...lesson.history, { question: action.text, answer: cue.narration }].slice(-4) } };
     })
     .addNode('check_answer', async ({ lesson, action }) => {
@@ -159,8 +228,9 @@ export function createLessonGraph(corpus: Corpus, model: LessonModel, signal: Ab
       const finished = grade.verdict === 'understood' || lesson.checkNumber >= 3;
       return { lesson: { ...lesson, turn, phase: 'explaining' as const, current: cue,
         latestAnswer: { text: action.text, verdict: grade.verdict },
+        lastReview: { question: lesson.check.prompt, feedback: cue.narration },
         outcome: finished ? grade.verdict === 'understood' ? 'understood' as const : 'needs_practice' as const : null,
-        returnTo: finished ? 'finish' as const : 'question' as const,
+        returnTo: finished ? 'finish' as const : 'nextQuestion' as const,
         check: finished ? lesson.check : grade.nextCheck,
         checkNumber: finished ? lesson.checkNumber : lesson.checkNumber + 1 } };
     })

@@ -1,14 +1,16 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { LessonSnapshot } from '../../../shared/lesson';
-import { lessonAction, reopenLesson, startLesson } from './lessonApi';
+import { lessonAction, reopenLesson, startLesson, streamTranscript } from './lessonApi';
+import { createLessonPlayer, startLessonMic } from './lessonMedia';
 import LessonPanel from './LessonPanel';
 
 vi.mock('../../utils/agentInput', () => ({
   agentScopeError: () => '', coverageWarning: () => '',
   createAgentInput: async (primaryDocumentId: string, _: unknown, goal: string) => ({ primaryDocumentId, goal }),
 }));
-vi.mock('./lessonApi', () => ({ startLesson: vi.fn(), lessonAction: vi.fn(), reopenLesson: vi.fn() }));
+vi.mock('./lessonApi', () => ({ startLesson: vi.fn(), lessonAction: vi.fn(), reopenLesson: vi.fn(), streamTranscript: vi.fn() }));
+vi.mock('./lessonMedia', () => ({ createLessonPlayer: vi.fn(), startLessonMic: vi.fn(), isPlaybackEcho: () => false }));
 afterEach(cleanup);
 
 const props = {
@@ -20,6 +22,34 @@ const checking: LessonSnapshot = {
   voice: 'unavailable', limitations: [], question: '为什么无偏？', outcome: null, latestAnswer: null,
   lastPlayedId: 'question', cue: null,
 };
+
+it('语音判分失败后，可以手动取回转写编辑重试，不覆盖已有草稿', async () => {
+  const lesson: LessonSnapshot = { ...checking, voice: 'demo' };
+  vi.mocked(startLesson).mockResolvedValueOnce(lesson);
+  vi.mocked(createLessonPlayer).mockReturnValueOnce({
+    context: { resume: async () => {} } as AudioContext, close: vi.fn(), stop: vi.fn(), play: vi.fn(),
+  });
+  vi.mocked(lessonAction).mockResolvedValueOnce({ ...lesson, phase: 'listening', revision: 6, turn: 5 })
+    .mockRejectedValueOnce(new Error('未能生成完整内容')).mockResolvedValue({ ...lesson, phase: 'stopped', revision: 7 });
+  vi.mocked(streamTranscript).mockReturnValueOnce({
+    result: Promise.resolve('扰动项条件均值为零'), write: vi.fn(), finish: vi.fn(),
+  });
+  render(<LessonPanel {...props} initialGoal="无偏性" />);
+  fireEvent.click(screen.getByText('开始讲解'));
+  const input = await screen.findByLabelText('回答或追问');
+  fireEvent.change(input, { target: { value: '我的草稿' } });
+  fireEvent.click(screen.getByText('开启麦克风'));
+  await screen.findByText('关闭麦克风');
+  const mic = vi.mocked(startLessonMic).mock.calls[0][2];
+  await act(async () => { mic.start(); mic.end(); });
+  expect(await screen.findByText('未能生成完整内容')).toBeTruthy();
+  expect(screen.getByDisplayValue('我的草稿')).toBeTruthy();
+  expect(screen.queryByText('填入输入框')).toBeNull();
+  fireEvent.change(input, { target: { value: '' } });
+  fireEvent.click(screen.getByText('填入输入框'));
+  expect(screen.getByDisplayValue('扰动项条件均值为零')).toBeTruthy();
+  expect(lessonAction).toHaveBeenCalledTimes(2);
+});
 
 it('自动带入问题，手动编辑目标和课堂追问后再切换时保留草稿', async () => {
   vi.mocked(startLesson).mockResolvedValue(checking);

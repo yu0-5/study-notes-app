@@ -5,10 +5,12 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { expect, it, vi } from 'vitest';
+import { agentRequestSchema } from '../../shared/agent.js';
 import { lessonSnapshotSchema, type LessonAction, type LessonSnapshot } from '../../shared/lesson.js';
 import { wavFromPcm } from '../../shared/lessonAudio.js';
 import { hashDocument } from '../agent/corpus.js';
 import { demoLessonModel, type LessonModel } from '../lessons/model.js';
+import { createLessonService } from '../lessons/service.js';
 import { jsonBodyParser } from '../middleware/jsonBody.js';
 import { demoLessonVoice } from '../voice/lessonVoice.js';
 import { demoDocuments } from '../../src/data/demoDocuments.js';
@@ -47,6 +49,124 @@ function command(base: string, lesson: LessonSnapshot, action: LessonAction['act
 const played = { type: 'played' } as const;
 const interrupt = { type: 'interrupt' } as const;
 const query = (lesson: LessonSnapshot) => '?turn=' + lesson.turn + '&cue=' + (lesson.cue?.id ?? '');
+
+it('只为语音合成展开转置、逆和估计量的读法，讲稿与原文保持不变', async () => {
+  const line = 'β̂ 要用 (XᵀX)⁻¹。残差平方和 eᵀe ≥ 0。';
+  const synthesize = vi.fn(demoLessonVoice.synthesize);
+  await withApi(async base => {
+    const current = await begin(base);
+    expect((await fetch(base + '/' + current.lessonId + '/audio' + query(current))).ok).toBe(true);
+    expect(synthesize.mock.calls[0][0]).toBe('贝塔估计值 要用 X的转置与X乘积的逆矩阵。残差平方和 e的转置乘以e 大于等于 0。');
+    const saved = await fetch(base + '/' + current.lessonId).then(read);
+    expect(saved.cue?.narration).toBe(line);
+    expect(saved.cue?.citations).toEqual(current.cue?.citations);
+  }, { ...demoLessonModel, async plan(material, signal) {
+    const plan = await demoLessonModel.plan(material, signal);
+    plan.segments[0].narration = line;
+    return plan;
+  } }, { ...demoLessonVoice, synthesize });
+});
+
+it('第二段连续追问时区分主讲推导与补充板书，不发送未展示的段落和检查题', async () => {
+  const reply = vi.fn<LessonModel['reply']>(async () => ({
+    title: '解释第二步', narration: '把相同金额合并。',
+    board: [{ kind: 'note', id: 'example', label: '两笔同额支出合并' }], citations: [],
+  }));
+  await withApi(async base => {
+    const second = await command(base, await begin(base), played);
+    const ask = async (cue: LessonSnapshot, text: string) =>
+      command(base, await command(base, cue, interrupt), { type: 'ask', text });
+    const first = await ask(second, '第二行为什么可以这样算？');
+    const again = await ask(first, '合并是指什么？');
+    const context = reply.mock.calls[0][0];
+    expect(context).toMatchObject({
+      current: second.cue!.narration,
+      mainStep: { number: 2, title: second.cue!.title, narration: second.cue!.narration },
+    });
+    const board = context.mainStep!.board.join('');
+    expect(board).toMatch(/a\+a.*?2a/su);
+    expect(board).toContain('加法转乘法');
+    expect(board.length).toBeLessThanOrEqual(1800);
+    expect(board).toContain('省略');
+    expect(reply.mock.calls[1][0]).toMatchObject({
+      current: first.cue!.narration, currentBoard: [expect.stringContaining('同额支出')],
+      mainStep: context.mainStep, history: [{ question: '第二行为什么可以这样算？', answer: first.cue!.narration }],
+    });
+    expect(JSON.stringify(reply.mock.calls)).not.toMatch(/未来板书|未发布问题|隐藏判分依据/u);
+    expect((await command(base, again, played)).cue).toEqual(second.cue);
+  }, { ...demoLessonModel, reply, async plan(material, signal) {
+    const plan = await demoLessonModel.plan(material, signal);
+    plan.segments[1].board = [
+      { kind: 'derivation', id: 'calc', label: '合计', steps: [
+        { latex: 's=a+a', reason: '两笔支出' }, { latex: 's=2a', reason: '加法转乘法' },
+      ] },
+      { kind: 'table', id: 'table', label: '详细记录', headers: ['项目', '金额'],
+        rows: Array.from({ length: 8 }, () => ['甲'.repeat(160), '乙'.repeat(160)]) },
+    ];
+    plan.segments[2].board = [{ kind: 'note', id: 'later', label: '未来板书' }];
+    plan.check = { prompt: '未发布问题', criterion: '隐藏判分依据' };
+    return plan;
+  } });
+});
+
+it('补讲中连续追问带上刚才的错答，无复查题泄露，复查时追问仍回到同一题', async () => {
+  const reply = vi.fn(demoLessonModel.reply);
+  const grade = vi.fn(demoLessonModel.grade);
+  await withApi(async base => {
+    let check = await begin(base);
+    while (check.phase === 'presenting') check = await command(base, check, played);
+    const answer = '确认，因为已经购买';
+    const feedback = await command(base, check, { type: 'answer', text: answer });
+    const lastReview = { question: check.question, answer, feedback: feedback.cue!.narration };
+    const paused = await command(base, feedback, interrupt);
+    const first = await command(base, paused, { type: 'ask', text: '我刚才错在哪里？' });
+    const interrupted = await command(base, first, interrupt);
+    expect(interrupted.question).toBeNull();
+    const again = await command(base, interrupted, { type: 'ask', text: '能再举例吗？' });
+    const next = await command(base, again, played);
+    expect(next.question).toBeTruthy();
+    expect(next.question).not.toBe(check.question);
+    for (const [context] of reply.mock.calls) {
+      expect(context).toMatchObject({ lastReview });
+      expect(context.activeCheck).toBeUndefined();
+      expect(context).not.toHaveProperty('criterion');
+      expect(JSON.stringify(context)).not.toContain(next.question);
+    }
+    const clarification = await command(base, await command(base, next, interrupt), { type: 'ask', text: '这题问什么？' });
+    expect(reply.mock.calls[2][0]).toMatchObject({ lastReview, activeCheck: next.question });
+    const same = await command(base, clarification, played);
+    expect(same.cue).toEqual(next.cue);
+    const corrected = await command(base, same, { type: 'answer', text: '计量，因为在决定金额' });
+    expect(grade.mock.calls[1][0]).toMatchObject({ lastReview, question: next.question });
+    expect((await command(base, corrected, played)).outcome).toBe('understood');
+  }, { ...demoLessonModel, reply, grade });
+});
+
+it('恢复旧版补讲存档时不把尚未展示的复查题当作原题', async () => {
+  const reply = vi.fn(demoLessonModel.reply);
+  const service = createLessonService({ ...demoLessonModel, reply }, () => () => {}, 'demo');
+  const signal = new AbortController().signal;
+  let current = await service.start(agentRequestSchema.parse(input), signal);
+  const send = async (action: LessonAction['action']) => {
+    current = await service.send(current.lessonId, { actionId: crypto.randomUUID(), turn: current.turn,
+      cueId: current.cue?.id ?? null, action }, signal);
+  };
+  while (current.phase === 'presenting') await send(played);
+  await send({ type: 'answer', text: '确认' });
+  const saved = structuredClone(service.checkpoint(current.lessonId));
+  saved.lesson.returnTo = 'question';
+  delete saved.lesson.lastReview;
+  current = await service.start(saved.input, signal, saved.lesson);
+  await send(interrupt);
+  await send({ type: 'ask', text: '能换个例子吗？' });
+  expect(reply.mock.calls[0][0].activeCheck).toBeUndefined();
+  expect(reply.mock.calls[0][0].lastReview).toBeUndefined();
+  await send(interrupt);
+  expect(current.question).toBeNull();
+  await send({ type: 'resume' });
+  await send(played);
+  expect(current.question).toBe(saved.lesson.check!.prompt);
+});
 
 it('伪造高亮必须修正，打断冻结推导，答疑结束后恢复第二段和同一条引文', async () => {
   const model: LessonModel = {
@@ -168,7 +288,7 @@ it('检查题已播放后追问仍使用题干，暂停补讲或最终反馈不�
     while (lesson.phase === 'presenting') lesson = await command(base, lesson, played);
     const paused = await command(base, await command(base, lesson, played), interrupt);
     const clarification = await command(base, paused, { type: 'ask', text: '这题问什么？' });
-    expect(reply.mock.calls[0][0].current).toBe(lesson.question);
+    expect(reply.mock.calls[0][0]).toMatchObject({ current: lesson.question, activeCheck: lesson.question });
     const resume = (cue: LessonSnapshot) => command(base, cue, interrupt).then(s => command(base, s, { type: 'resume' }));
     const resumed = await resume(clarification);
     expect(resumed.cue).toEqual(clarification.cue);

@@ -198,3 +198,53 @@ it('连续开口取消前次转写，字幕不触发答疑，停课后忽略迟�
   expect(result.current.partial).toBe('');
   unmount();
 });
+
+it.each([
+  ['能换个例子说说现在这一步吗？', 'ask'],
+  ['老师，我没听懂，能再讲一遍吗', 'ask'],
+  ['请问，为什么这两列相同就不行？', 'ask'],
+  ['提示一下', 'ask'],
+  ['我想追问，这里的可逆是什么意思', 'ask'],
+  ['因为列不满秩，所以不能求逆。', 'answer'],
+  ['解释变量之间存在完全共线性。', 'answer'],
+  ['我觉得是不能求逆吧？', 'answer'],
+  ['答案是不能求逆，因为两列相同。', 'answer'],
+] as const)('检查期间的语音“%s”走 %s，开口和中间字幕不提前判分', async (text, type) => {
+  const { result, lesson, unmount } = teaching();
+  const checking: LessonSnapshot = { ...lesson, phase: 'checking', cue: null, question: '为什么要列满秩？' };
+  vi.mocked(startLesson).mockResolvedValueOnce(checking);
+  vi.mocked(lessonAction).mockResolvedValueOnce({ ...checking, phase: 'listening', revision: 3, turn: 2 });
+  let finish!: (value: string) => void;
+  vi.mocked(streamTranscript).mockReturnValueOnce({
+    result: new Promise(resolve => { finish = resolve; }), finish: vi.fn(), write: vi.fn(),
+  });
+  await act(async () => { await result.current.begin('公式'); await result.current.toggleMic(); });
+  const mic = vi.mocked(startLessonMic).mock.calls[0][2];
+  await act(async () => { mic.start(); mic.end(); });
+  act(() => vi.mocked(streamTranscript).mock.calls[0][2]('为什么'));
+  expect(lessonAction).toHaveBeenCalledTimes(1);
+  await act(async () => finish(text));
+  expect(vi.mocked(lessonAction).mock.calls.map(call => call[1])).toEqual([{ type: 'interrupt' }, { type, text }]);
+  unmount();
+});
+
+it.each(['played', 'interrupt'] as const)('音频开启后 %s 请求失败仍能用文字继续当前讲解', async type => {
+  const { result, lesson, player, unmount } = teaching();
+  vi.mocked(lessonAction).mockRejectedValueOnce(new Error('连接断开'));
+  await act(async () => { await result.current.begin('推导'); await result.current.toggleAudio(); });
+  const [, start, end] = player.play.mock.calls[0];
+  act(start);
+  await act(async () => {
+    if (type === 'played') end();
+    else await result.current.act({ type });
+  });
+  expect(result.current.audioEnabled).toBe(false);
+  expect(result.current.error).toContain('连接断开');
+  expect(result.current.playback).toBe('idle');
+  expect(result.current.displayed).toEqual(lesson.cue);
+  expect(result.current.lesson?.step).toBe(1);
+  vi.mocked(lessonAction).mockResolvedValueOnce({ ...lesson, step: 2, revision: 3 });
+  await act(async () => { await result.current.act({ type: 'played' }); });
+  expect(result.current.lesson?.step).toBe(2);
+  unmount();
+});

@@ -148,7 +148,7 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, visi
       </article>)}
     </details>}
     {open && <div className="lesson-interaction">
-      {resumeAudio && <p role="status" className="lesson-media-note">声音已暂停。可以从本段开头继续播放，或直接阅读讲稿。</p>}
+      {resumeAudio && <p role="status" className="lesson-media-note">声音已暂停。可以继续播放，或直接阅读讲稿。</p>}
       <div className="lesson-controls">
         {lesson.voice !== 'unavailable' && <>
           <button type="button" aria-pressed={audioEnabled} onClick={() => void controller.toggleAudio()}>
@@ -168,14 +168,19 @@ export default function LessonPanel({ resumeId, primaryId, scope, disabled, visi
       {lesson.voice === 'live' && <p className="lesson-media-note">豆包语音 · 开启麦克风后，发言会发送至火山引擎识别。</p>}
       {lesson.voice === 'unavailable' && <p className="lesson-media-note">语音服务尚未配置，当前使用文字讲解。</p>}
       {playback === 'waiting' && <p role="status">正在准备这段音频…</p>}
-      {playback === 'playing' && <p role="status">正在播报</p>}
+      {playback === 'playing' && <p role="status">{controller.resumeOffset > 0
+        ? '正在续播 · 从本段第 ' + controller.resumeOffset.toFixed(1) + ' 秒开始' : '正在播报'}</p>}
+      {question && micState === 'on' && <p className="lesson-media-note">直接说出答案，或先说“追问”再提问，答疑后继续本题。</p>}
       {speechReady && lesson.phase !== 'listening' && lesson.cue?.kind !== 'question' &&
         <button type="button" className="lesson-primary" disabled={Boolean(busy)} onClick={() => void controller.act({ type: 'played' })}>
           {lesson.cue?.kind === 'main' ? '本段已读完' : '反馈已读完'}
         </button>}
       {question && (displayed?.kind !== 'question' || displayed.narration !== question) && <p className="lesson-question"><MarkdownPreview inline content={question} /></p>}
       {partial && <p className="lesson-utterance"><strong>实时转写</strong> {partial}</p>}
-      {utterance && <p className="lesson-utterance"><strong>你的发言</strong> {utterance}</p>}
+      {utterance && <p className="lesson-utterance"><strong>你的发言</strong> {utterance}
+        {error && !draft && !busy && lesson.phase === 'listening' &&
+          <button type="button" onClick={() => setDraft(utterance)}>填入输入框</button>}
+      </p>}
       <form onSubmit={event => {
         event.preventDefault();
         void submit(draft, Boolean(question));

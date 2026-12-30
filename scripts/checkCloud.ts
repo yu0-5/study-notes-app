@@ -178,7 +178,7 @@ try {
   await a.getByRole('tab', { name: '我的笔记' }).click();
   await a.getByRole('tab', { name: '互动讲解' }).click();
   await button(a, '继续播放').click();
-  await a.getByText('正在播报', { exact: true }).waitFor();
+  await a.getByText(/^正在(?:播报|续播)/).waitFor();
   await button(a, '关闭声音').click();
   assert.equal(audioCount, 1);
   console.log('PASS browser Web Audio pause, explicit replay of cached segment, one offline audio response');

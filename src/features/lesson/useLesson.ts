@@ -19,6 +19,15 @@ type Shown = { cue: LessonCue; turn: number };
 type Pending = { controller: AbortController; type: 'start' | LessonAction['action']['type'] };
 const message = (error: unknown) => error instanceof Error ? error.message : '课堂暂时无法继续，请重试';
 const isOpen = (lesson: LessonSnapshot) => lesson.phase !== 'completed' && lesson.phase !== 'stopped';
+const audioKey = (lesson: LessonSnapshot) => JSON.stringify([lesson.lessonId, lesson.cue?.id, lesson.cue?.narration]);
+
+// 只识别明确的求助。语音识别补出的问号和“我觉得是……吧？”不能单独决定意图。
+function asksForHelp(transcript: string) {
+  const text = transcript.replace(/[\s\p{P}]/gu, '').replace(/^(老师|嗯|那个)+/u, '');
+  if (/^(我的答案|我回答|答案是|我的回答)/u.test(text)) return false;
+  return /^(追问|我想问|我想追问|请问|为什么|怎么理解|什么意思|我没听懂|没听清|我不明白)/u.test(text)
+    || /^(请|能不能|能|可以|麻烦|能否)?(给我|给个|给点|再|重新)?(提示|换个例子|换一个例子|举个例子|解释一下|讲一下|讲一遍|说一遍|读一遍)/u.test(text);
+}
 
 export function useLesson(primaryId: string, scope: ScopedDocument[], visible = true) {
   const [lesson, setLesson] = useState<LessonSnapshot | null>(null);
@@ -32,6 +41,7 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
   const [audioEnabled, setAudioEnabled] = useState(false);
   const [audioPaused, setAudioPaused] = useState(false);
   const [playback, setPlayback] = useState<'waiting' | 'playing' | 'idle'>('idle');
+  const [resumeOffset, setResumeOffset] = useState(0);
   const [micState, setMicState] = useState<'off' | 'opening' | 'on' | 'listening' | 'transcribing'>('off');
   const playingText = useRef('');
   const playbackVersion = useRef(0);
@@ -66,6 +76,14 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
     playingText.current = '';
     player.current?.stop();
     setPlayback('idle');
+  }
+
+  function continueInText(current: LessonSnapshot, reason: unknown) {
+    silence();
+    wantAudio.current = false;
+    setAudioEnabled(false);
+    if (foreground.current && current.cue && current.phase !== 'listening') show(current.cue, current.turn);
+    setError(message(reason) + '，可用文字继续。');
   }
 
   function cancelSpeech() {
@@ -128,8 +146,9 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
     const stillPlaying = () => latest.current === current && playbackVersion.current === version && wantAudio.current;
     setPlayback('waiting');
     try {
-      await player.current.play(signal => lessonAudio(current, signal), () => {
+      await player.current.play(signal => lessonAudio(current, signal), (offset = 0) => {
         if (!stillPlaying()) return;
+        setResumeOffset(offset);
         show(cue, current.turn);
         playingText.current = cue.narration;
         setPlayback('playing');
@@ -139,14 +158,10 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
         setPlayback('idle');
         playingText.current = '';
         void act({ type: 'played' });
-      }, JSON.stringify([current.lessonId, cue.id, cue.narration]));
+      }, audioKey(current));
     } catch (reason) {
       if (!stillPlaying()) return;
-      wantAudio.current = false;
-      setAudioEnabled(false);
-      setPlayback('idle');
-      show(cue, current.turn);
-      setError(message(reason) + '，可用文字继续。');
+      continueInText(current, reason);
     }
   }
 
@@ -184,9 +199,13 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
       }
       if (request.current !== task || task.controller.signal.aborted) return;
       apply(next);
+      if (action.type === 'played' && next.revision > current.revision) player.current?.clearProgress?.(audioKey(current));
       return next;
     } catch (reason) {
-      if (request.current === task && !task.controller.signal.aborted) setError(message(reason));
+      if (request.current !== task || task.controller.signal.aborted) return;
+      if (wantAudio.current && current.cue && ['interrupt', 'played', 'answer', 'skip'].includes(action.type)) {
+        continueInText(current, reason);
+      } else setError(message(reason));
     } finally {
       if (request.current === task) { request.current = null; setBusy(null); }
     }
@@ -274,7 +293,8 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
       }
       setUtterance(text);
       active.submitted = true;
-      await act({ type: active.answer && current.question ? 'answer' : 'ask', text });
+      const shouldGrade = active.answer && current.question && !asksForHelp(text);
+      await act({ type: shouldGrade ? 'answer' : 'ask', text });
     } catch (reason) {
       if (speech.current === active && !active.controller.signal.aborted) setError(message(reason) + '，可以输入文字或继续讲解。');
     } finally {
@@ -362,6 +382,6 @@ export function useLesson(primaryId: string, scope: ScopedDocument[], visible = 
     void act({ type: 'stop' });
   }
 
-  return { lesson, topic, presented, displayed, error, utterance, partial, busy, audioEnabled, audioPaused, playback, micState, begin, toggleAudio,
+  return { lesson, topic, presented, displayed, error, utterance, partial, busy, audioEnabled, audioPaused, playback, resumeOffset, micState, begin, toggleAudio,
     toggleMic, sendText, stop, act };
 }

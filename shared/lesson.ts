@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { evidenceSchema } from './agent.js';
+import { citationInput, evidenceSchema } from './agent.js';
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/);
@@ -22,31 +22,34 @@ export const boardItem = z.discriminatedUnion('kind', [
       && item.edges.every(edge => edge.from !== edge.to && ids.has(edge.from) && ids.has(edge.to));
   }, '关系图节点重复或连线指向无效节点'),
 ]);
-const citationInput = z.object({ evidenceId: text(220), quote: text(300) }).strict();
 const board = z.array(boardItem).max(3).refine(items => new Set(items.map(item => item.id)).size === items.length);
-const speech = z.object({ title: text(80), narration: text(440), board, citations: z.array(citationInput).max(3) }).strict();
 const question = z.object({ prompt: text(220), criterion: text(400) }).strict();
 
-export const planSchema = z.object({
-  title: text(100),
-  segments: z.array(speech.extend({ citations: z.array(citationInput).min(1).max(3) })).min(3).max(5)
-    .refine(segments => segments.every(segment => segment.board.length > 0)
-      && segments.some(segment => segment.board.some(item => item.kind !== 'note')), '每段都要有板书，全课至少一种图、公式、推导、表格或原文标注'),
-  check: question,
-  limitations: z.array(text(240)).max(4),
-}).strict();
-export const replySchema = speech;
-export const gradeSchema = z.object({
-  verdict: z.enum(['understood', 'needs_practice', 'uncertain']),
-  feedback: speech,
-  nextCheck: question.nullable(),
-}).strict().refine(grade => grade.verdict === 'understood' || grade.nextCheck !== null, '需要补讲时须提供新的检查题');
+// 模型选编号，课堂状态和浏览器保留核验过的原文。两者共用讲稿、板书和判分约束。
+export function lessonSchemas<C extends z.ZodType>(citation: C) {
+  const replySchema = z.object({ title: text(80), narration: text(440), board, citations: z.array(citation).max(3) }).strict();
+  const planSchema = z.object({
+    title: text(100),
+    segments: z.array(replySchema.extend({ citations: z.array(citation).min(1).max(3) })).min(3).max(5)
+      .refine(segments => segments.every(segment => segment.board.length > 0)
+        && segments.some(segment => segment.board.some(item => item.kind !== 'note')), '每段都要有板书，全课至少一种图、公式、推导、表格或原文标注'),
+    check: question,
+    limitations: z.array(text(240)).max(4),
+  }).strict();
+  const gradeSchema = z.object({
+    verdict: z.enum(['understood', 'needs_practice', 'uncertain']),
+    feedback: replySchema,
+    nextCheck: question.nullable(),
+  }).strict().refine(grade => grade.verdict === 'understood' || grade.nextCheck !== null, '需要补讲时须提供新的检查题');
+  return { planSchema, replySchema, gradeSchema };
+}
+export const { planSchema, replySchema, gradeSchema } = lessonSchemas(citationInput);
 export type Plan = z.infer<typeof planSchema>;
 export type LessonReply = z.infer<typeof replySchema>;
 export type LessonGrade = z.infer<typeof gradeSchema>;
 export type BoardItem = z.infer<typeof boardItem>;
 
-const cueSchema = speech.extend({
+const cueSchema = replySchema.extend({
   id,
   kind: z.enum(['main', 'reply', 'question', 'feedback']),
   citations: z.array(citationInput.extend({ evidence: evidenceSchema })).max(3),
